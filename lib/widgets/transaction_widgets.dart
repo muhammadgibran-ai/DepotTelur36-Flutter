@@ -514,6 +514,8 @@ class DetailLineItemCard extends StatelessWidget {
     required this.onDecrement,
     required this.onRemove,
     this.itemKeyPrefix = 'line',
+    this.isHistoricalPrice = false,
+    this.exactSubtotalOverride,
   });
 
   final Barang barang;
@@ -525,10 +527,12 @@ class DetailLineItemCard extends StatelessWidget {
   final VoidCallback onDecrement;
   final VoidCallback onRemove;
   final String itemKeyPrefix;
+  final bool isHistoricalPrice;
+  final double? exactSubtotalOverride;
 
   @override
   Widget build(BuildContext context) {
-    final subtotal = barang.hargaSatuan * qty;
+    final subtotal = exactSubtotalOverride ?? (barang.hargaSatuan * qty);
     final projectedStock = stockDeltaPreview == null
         ? null
         : currentWarehouseStock + stockDeltaPreview!;
@@ -568,7 +572,9 @@ class DetailLineItemCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${formatRupiah(barang.hargaSatuan)} / ${barang.satuan}',
+                      isHistoricalPrice
+                          ? '${formatRupiah(barang.hargaSatuan)} / ${barang.satuan} · Harga transaksi'
+                          : '${formatRupiah(barang.hargaSatuan)} / ${barang.satuan}',
                       style: AppTypography.body(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,

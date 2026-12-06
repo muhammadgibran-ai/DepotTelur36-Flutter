@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/sync_status.dart';
+import 'package:depot_telur_36/repositories/inventory_repository.dart';
 import 'package:depot_telur_36/services/barang_photo_service.dart';
 import 'package:depot_telur_36/viewmodels/master_crud_view_model.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
@@ -207,6 +208,8 @@ class _BarangFormScreenState extends State<BarangFormScreen> {
     }
     if (stokRaw.isEmpty || parsedStok == null || parsedStok < 0) {
       stokErr = 'Stok harus berupa angka >= 0.';
+    } else if (parsedStok > InventoryRepository.maxStokBarang) {
+      stokErr = 'Stok barang maksimal 9.999.999.';
     }
     if (satuanRaw.trim().isEmpty) {
       satuanErr = 'Satuan wajib diisi.';
@@ -216,6 +219,8 @@ class _BarangFormScreenState extends State<BarangFormScreen> {
         !parsedHarga.isFinite ||
         parsedHarga <= 0) {
       hargaErr = 'Harga satuan harus > Rp 0.';
+    } else if (parsedHarga > InventoryRepository.maxHargaSatuan) {
+      hargaErr = 'Harga satuan maksimal Rp 1.000.000.000.';
     }
 
     if (namaErr != null ||

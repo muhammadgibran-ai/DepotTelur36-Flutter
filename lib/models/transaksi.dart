@@ -149,6 +149,10 @@ class DetailFaktur {
   final String? namaBarang;
   final String? satuan;
 
+  /// Harga satuan historis pada saat faktur disimpan (diperoleh dari `jumlah / quantity`).
+  double get hargaSatuanSnapshot =>
+      quantity > 0 && jumlah.isFinite ? jumlah / quantity : 0.0;
+
   DetailFaktur copyWith({
     int? idFaktur,
     int? idBarang,
@@ -342,6 +346,10 @@ class DetailNota {
   /// Atribut bantu hasil JOIN untuk tampilan UI.
   final String? namaBarang;
   final String? satuan;
+
+  /// Harga satuan historis pada saat nota disimpan (diperoleh dari `jumlah / banyaknya`).
+  double get hargaSatuanSnapshot =>
+      banyaknya > 0 && jumlah.isFinite ? jumlah / banyaknya : 0.0;
 
   DetailNota copyWith({
     int? idNota,

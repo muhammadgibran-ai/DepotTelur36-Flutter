@@ -46,3 +46,11 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Non-runtime / pengujian, linter, metadata CLI, IDE & dokumen lokal (fokus running Android & iOS)
+/test/
+/analysis_options.yaml
+/.metadata
+.vscode/
+*.pdf
+*.docx

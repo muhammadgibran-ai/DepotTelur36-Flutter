@@ -33,6 +33,7 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
   int? _petugasId;
   final Map<int, int> _draftQty = <int, int>{};
   final Map<int, int> _originalQty = <int, int>{};
+  final Map<int, DetailNota> _originalDetails = <int, DetailNota>{};
   String? _localError;
   int _errorPulse = 0;
 
@@ -46,6 +47,7 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
     for (final detail in _nota.details) {
       _draftQty[detail.idBarang] = detail.banyaknya;
       _originalQty[detail.idBarang] = detail.banyaknya;
+      _originalDetails[detail.idBarang] = detail;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -63,6 +65,9 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
     if (!mounted || fresh == null) return;
     setState(() {
       _nota = fresh;
+      for (final detail in fresh.details) {
+        _originalDetails.putIfAbsent(detail.idBarang, () => detail);
+      }
     });
   }
 
@@ -80,26 +85,51 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
     return widget.viewModel.activePetugas;
   }
 
-  Barang? _resolveBarang(int idBarang) {
+  Barang? _findLiveMasterBarang(int idBarang) {
     for (final b in widget.viewModel.barangs) {
       if (b.idBarang == idBarang) return b;
     }
-    for (final d in _nota.details) {
-      if (d.idBarang == idBarang) {
-        final unitPrice = d.banyaknya > 0 ? d.jumlah / d.banyaknya : 0.0;
-        return Barang(
-          idBarang: idBarang,
-          namaBarang: d.namaBarang ?? 'Barang #$idBarang',
-          stokBarang: 0,
-          satuan: d.satuan ?? 'Unit',
-          hargaSatuan: unitPrice,
-          remoteId: d.barangRemoteId ?? 'local-$idBarang',
-          syncStatus: SyncStatus.synced,
-          updatedAt: _nota.updatedAt,
-        );
+    return null;
+  }
+
+  Barang? _resolveBarang(int idBarang) {
+    final live = _findLiveMasterBarang(idBarang);
+    final historical = _originalDetails[idBarang];
+    if (live != null) {
+      if (historical != null) {
+        return live.copyWith(hargaSatuan: historical.hargaSatuanSnapshot);
       }
+      return live;
+    }
+    if (historical != null) {
+      return Barang(
+        idBarang: idBarang,
+        namaBarang: historical.namaBarang ?? 'Barang #$idBarang',
+        stokBarang: 0,
+        satuan: historical.satuan ?? 'Unit',
+        hargaSatuan: historical.hargaSatuanSnapshot,
+        remoteId: historical.barangRemoteId ?? 'local-$idBarang',
+        syncStatus: SyncStatus.synced,
+        updatedAt: _nota.updatedAt,
+      );
     }
     return null;
+  }
+
+  double _lineSubtotal(CartLineDraft line) {
+    final id = line.barang.idBarang;
+    final historical = id == null ? null : _originalDetails[id];
+    if (historical != null && line.qty == historical.banyaknya) {
+      return historical.jumlah;
+    }
+    return line.subtotal;
+  }
+
+  bool _isPriceDifferentFromMaster(int idBarang) {
+    final historical = _originalDetails[idBarang];
+    final live = _findLiveMasterBarang(idBarang);
+    if (historical == null || live == null) return false;
+    return (live.hargaSatuan - historical.hargaSatuanSnapshot).abs() > 0.0001;
   }
 
   int _maxAllowedQtyFor(Barang barang) {
@@ -262,7 +292,7 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
       builder: (context, _) {
         final vm = widget.viewModel;
         final lines = _buildLines();
-        final grandTotal = lines.fold(0.0, (sum, l) => sum + l.subtotal);
+        final grandTotal = lines.fold(0.0, (sum, l) => sum + _lineSubtotal(l));
         final customerName =
             _resolveCustomer()?.namaCustomer ??
             _nota.namaCustomer ??
@@ -394,6 +424,11 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
                           qty: line.qty,
                           currentWarehouseStock: _maxAllowedQtyFor(line.barang),
                           maxQty: _maxAllowedQtyFor(line.barang),
+                          isHistoricalPrice: line.barang.idBarang != null &&
+                              _isPriceDifferentFromMaster(
+                                line.barang.idBarang!,
+                              ),
+                          exactSubtotalOverride: _lineSubtotal(line),
                           onIncrement: () {
                             final id = line.barang.idBarang!;
                             final maxAllowed = _maxAllowedQtyFor(line.barang);

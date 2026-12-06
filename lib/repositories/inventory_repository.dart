@@ -40,6 +40,10 @@ class InventoryRepository {
   final SyncService syncService;
   final Uuid _uuid;
 
+  /// Batas atas wajar harga satuan dan stok barang sesuai spesifikasi validasi sistem.
+  static const double maxHargaSatuan = 1000000000;
+  static const int maxStokBarang = 9999999;
+
   final StreamController<void> _localChangesController =
       StreamController<void>.broadcast();
 
@@ -244,9 +248,14 @@ class InventoryRepository {
   }
 
   static void _validatePrice(double hargaSatuan) {
-    if (!hargaSatuan.isFinite || hargaSatuan <= 0 || hargaSatuan > 1000000000) {
+    if (!hargaSatuan.isFinite || hargaSatuan <= 0) {
       throw const MasterDataValidationException(
         'Harga satuan harus lebih dari Rp 0.',
+      );
+    }
+    if (hargaSatuan > maxHargaSatuan) {
+      throw const MasterDataValidationException(
+        'Harga satuan maksimal Rp 1.000.000.000.',
       );
     }
   }
@@ -272,7 +281,7 @@ class InventoryRepository {
       minLength: 1,
       maxLength: 24,
     );
-    if (stokBarang < 0 || stokBarang > 9999999) {
+    if (stokBarang < 0 || stokBarang > maxStokBarang) {
       throw const MasterDataValidationException(
         'Stok barang harus bernilai antara 0 hingga 9.999.999.',
       );
@@ -851,20 +860,36 @@ class InventoryRepository {
       cleanNoFaktur,
       excludeIdFaktur: existing.idFaktur,
     );
+    final historicalDetails = existing.details.isNotEmpty
+        ? existing.details
+        : ((await _dbHelper.getFakturById(existing.idFaktur!))?.details ??
+            const <DetailFaktur>[]);
+    final historicalByBarangId = <int, DetailFaktur>{
+      for (final d in historicalDetails) d.idBarang: d,
+    };
+
     final details = _buildValidatedDetails<DetailFaktur>(
       items: items
           .map((e) => (barang: e.barang, qty: e.quantity))
           .toList(growable: false),
       docName: 'faktur',
-      builder: (barang, qty, subtotal) => DetailFaktur(
-        idFaktur: existing.idFaktur,
-        idBarang: barang.idBarang!,
-        jumlah: subtotal,
-        quantity: qty,
-        barangRemoteId: barang.remoteId,
-        namaBarang: barang.namaBarang,
-        satuan: barang.satuan,
-      ),
+      builder: (barang, qty, subtotal) {
+        final prev = historicalByBarangId[barang.idBarang!];
+        final preservedSubtotal = prev == null
+            ? subtotal
+            : (qty == prev.quantity
+                ? prev.jumlah
+                : prev.hargaSatuanSnapshot * qty);
+        return DetailFaktur(
+          idFaktur: existing.idFaktur,
+          idBarang: barang.idBarang!,
+          jumlah: preservedSubtotal,
+          quantity: qty,
+          barangRemoteId: barang.remoteId,
+          namaBarang: barang.namaBarang,
+          satuan: barang.satuan,
+        );
+      },
     );
 
     final total = Faktur.hitungTotal(details);
@@ -979,20 +1004,36 @@ class InventoryRepository {
         'Customer dan Petugas harus tersimpan di database.',
       );
     }
+    final historicalDetails = existing.details.isNotEmpty
+        ? existing.details
+        : ((await _dbHelper.getNotaById(existing.idNota!))?.details ??
+            const <DetailNota>[]);
+    final historicalByBarangId = <int, DetailNota>{
+      for (final d in historicalDetails) d.idBarang: d,
+    };
+
     final details = _buildValidatedDetails<DetailNota>(
       items: items
           .map((e) => (barang: e.barang, qty: e.banyaknya))
           .toList(growable: false),
       docName: 'nota',
-      builder: (barang, qty, subtotal) => DetailNota(
-        idNota: existing.idNota,
-        idBarang: barang.idBarang!,
-        jumlah: subtotal,
-        banyaknya: qty,
-        barangRemoteId: barang.remoteId,
-        namaBarang: barang.namaBarang,
-        satuan: barang.satuan,
-      ),
+      builder: (barang, qty, subtotal) {
+        final prev = historicalByBarangId[barang.idBarang!];
+        final preservedSubtotal = prev == null
+            ? subtotal
+            : (qty == prev.banyaknya
+                ? prev.jumlah
+                : prev.hargaSatuanSnapshot * qty);
+        return DetailNota(
+          idNota: existing.idNota,
+          idBarang: barang.idBarang!,
+          jumlah: preservedSubtotal,
+          banyaknya: qty,
+          barangRemoteId: barang.remoteId,
+          namaBarang: barang.namaBarang,
+          satuan: barang.satuan,
+        );
+      },
     );
 
     final total = Nota.hitungTotal(details);

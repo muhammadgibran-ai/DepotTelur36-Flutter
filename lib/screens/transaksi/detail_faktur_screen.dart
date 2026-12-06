@@ -34,6 +34,7 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
   int? _petugasId;
   final Map<int, int> _draftQty = <int, int>{};
   final Map<int, int> _originalQty = <int, int>{};
+  final Map<int, DetailFaktur> _originalDetails = <int, DetailFaktur>{};
   String? _localError;
   int _errorPulse = 0;
 
@@ -48,6 +49,7 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
     for (final detail in _faktur.details) {
       _draftQty[detail.idBarang] = detail.quantity;
       _originalQty[detail.idBarang] = detail.quantity;
+      _originalDetails[detail.idBarang] = detail;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -71,6 +73,9 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
     if (!mounted || fresh == null) return;
     setState(() {
       _faktur = fresh;
+      for (final detail in fresh.details) {
+        _originalDetails.putIfAbsent(detail.idBarang, () => detail);
+      }
     });
   }
 
@@ -88,26 +93,51 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
     return widget.viewModel.activePetugas;
   }
 
-  Barang? _resolveBarang(int idBarang) {
+  Barang? _findLiveMasterBarang(int idBarang) {
     for (final b in widget.viewModel.barangs) {
       if (b.idBarang == idBarang) return b;
     }
-    for (final d in _faktur.details) {
-      if (d.idBarang == idBarang) {
-        final unitPrice = d.quantity > 0 ? d.jumlah / d.quantity : 0.0;
-        return Barang(
-          idBarang: idBarang,
-          namaBarang: d.namaBarang ?? 'Barang #$idBarang',
-          stokBarang: 0,
-          satuan: d.satuan ?? 'Unit',
-          hargaSatuan: unitPrice,
-          remoteId: d.barangRemoteId ?? 'local-$idBarang',
-          syncStatus: SyncStatus.synced,
-          updatedAt: _faktur.updatedAt,
-        );
+    return null;
+  }
+
+  Barang? _resolveBarang(int idBarang) {
+    final live = _findLiveMasterBarang(idBarang);
+    final historical = _originalDetails[idBarang];
+    if (live != null) {
+      if (historical != null) {
+        return live.copyWith(hargaSatuan: historical.hargaSatuanSnapshot);
       }
+      return live;
+    }
+    if (historical != null) {
+      return Barang(
+        idBarang: idBarang,
+        namaBarang: historical.namaBarang ?? 'Barang #$idBarang',
+        stokBarang: 0,
+        satuan: historical.satuan ?? 'Unit',
+        hargaSatuan: historical.hargaSatuanSnapshot,
+        remoteId: historical.barangRemoteId ?? 'local-$idBarang',
+        syncStatus: SyncStatus.synced,
+        updatedAt: _faktur.updatedAt,
+      );
     }
     return null;
+  }
+
+  double _lineSubtotal(CartLineDraft line) {
+    final id = line.barang.idBarang;
+    final historical = id == null ? null : _originalDetails[id];
+    if (historical != null && line.qty == historical.quantity) {
+      return historical.jumlah;
+    }
+    return line.subtotal;
+  }
+
+  bool _isPriceDifferentFromMaster(int idBarang) {
+    final historical = _originalDetails[idBarang];
+    final live = _findLiveMasterBarang(idBarang);
+    if (historical == null || live == null) return false;
+    return (live.hargaSatuan - historical.hargaSatuanSnapshot).abs() > 0.0001;
   }
 
   List<CartLineDraft> _buildLines() {
@@ -258,7 +288,7 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
       builder: (context, _) {
         final vm = widget.viewModel;
         final lines = _buildLines();
-        final grandTotal = lines.fold(0.0, (sum, l) => sum + l.subtotal);
+        final grandTotal = lines.fold(0.0, (sum, l) => sum + _lineSubtotal(l));
         final supplierName =
             _resolveSupplier()?.namaSupplier ??
             _faktur.namaSupplier ??
@@ -454,6 +484,9 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
                               stockDeltaPreview: deltaPreview == 0
                                   ? null
                                   : deltaPreview,
+                              isHistoricalPrice:
+                                  _isPriceDifferentFromMaster(id),
+                              exactSubtotalOverride: _lineSubtotal(line),
                               onIncrement: () {
                                 setState(() {
                                   _draftQty[id] = line.qty + 1;

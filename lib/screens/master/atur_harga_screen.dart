@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/dashboard_models.dart';
+import 'package:depot_telur_36/repositories/inventory_repository.dart';
 import 'package:depot_telur_36/viewmodels/master_crud_view_model.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
 import 'package:depot_telur_36/widgets/master_crud_widgets.dart';
@@ -145,6 +146,15 @@ class _AturHargaScreenState extends State<AturHargaScreen> {
         setState(() {
           _localError =
               'Harga baru untuk "${item.namaBarang}" harus lebih dari Rp 0.';
+          _successMessage = null;
+          _batchErrorPulse++;
+        });
+        return;
+      }
+      if (parsed > InventoryRepository.maxHargaSatuan) {
+        setState(() {
+          _localError =
+              'Harga baru untuk "${item.namaBarang}" maksimal Rp 1.000.000.000.';
           _successMessage = null;
           _batchErrorPulse++;
         });
