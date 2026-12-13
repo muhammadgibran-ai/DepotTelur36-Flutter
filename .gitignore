@@ -47,10 +47,18 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Non-runtime / pengujian, linter, metadata CLI, IDE & dokumen lokal (fokus running Android & iOS)
+# Non-runtime / pengujian, linter, metadata CLI, IDE, backend rules & dokumen lokal (fokus running Android & iOS)
 /test/
 /analysis_options.yaml
 /.metadata
+/firestore.rules
+/android/app/src/main/ic_launcher-playstore.png
 .vscode/
 *.pdf
 *.docx
+*.html
+
+# Kredensial signing rilis (jangan pernah di-commit ke repository)
+*.keystore
+*.jks
+key.properties

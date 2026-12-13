@@ -247,6 +247,260 @@ class QuickFilterChipBar extends StatelessWidget {
   }
 }
 
+/// Tabel ringkas peringatan stok menipis/habis pada Beranda dengan kolom
+/// `Barang`, `Sisa`, dan `Aksi` (`Restock`), tetap memenuhi target ketuk >= 48dp.
+class LowStockAlertTable extends StatelessWidget {
+  const LowStockAlertTable({
+    super.key,
+    required this.items,
+    required this.onRestock,
+    this.onRowTap,
+  });
+
+  final List<Barang> items;
+  final void Function(Barang barang) onRestock;
+  final ValueChanged<Barang>? onRowTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    final borderColor = const Color(0xFFFCA5A5).withValues(alpha: 0.7);
+    const dividerColor = Color(0xFFFECACA);
+    const headerSurface = Color(0xFFFEE2E2);
+
+    return Container(
+      key: const ValueKey('low_stock_alert_table'),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Satu baris header kolom tabel yang ringkas & sejajar dengan setiap kolom data
+          Container(
+            color: headerSurface,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Stok Menipis (${items.length})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.body(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    'Sisa',
+                    textAlign: TextAlign.right,
+                    style: AppTypography.body(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 72,
+                  child: Text(
+                    'Aksi',
+                    textAlign: TextAlign.center,
+                    style: AppTypography.body(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, thickness: 1, color: dividerColor),
+          // Baris data tabel
+          for (var i = 0; i < items.length; i++) ...[
+            _LowStockTableRow(
+              barang: items[i],
+              isEven: i.isEven,
+              entryTapKey: i == 0
+                  ? const ValueKey('home_open_restock_monitor_btn')
+                  : null,
+              onTap: onRowTap == null ? null : () => onRowTap!(items[i]),
+              onRestock: () => onRestock(items[i]),
+            ),
+            if (i < items.length - 1)
+              const Divider(height: 1, thickness: 1, color: dividerColor),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LowStockTableRow extends StatelessWidget {
+  const _LowStockTableRow({
+    required this.barang,
+    required this.isEven,
+    required this.onRestock,
+    this.entryTapKey,
+    this.onTap,
+  });
+
+  final Barang barang;
+  final bool isEven;
+  final VoidCallback onRestock;
+  final Key? entryTapKey;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isEmpty = barang.stokBarang <= 0;
+
+    return Material(
+      color: isEven ? AppColors.surface : const Color(0xFFFFFAFA),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Kolom 1 & 2 (Barang + Sisa): area ketuk untuk membuka Pemantauan Stok Menipis
+            Expanded(
+              child: InkWell(
+                key: entryTapKey,
+                borderRadius: BorderRadius.circular(10),
+                onTap: onTap == null
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        onTap!();
+                      },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // Kolom 1: Thumbnail + Nama Barang
+                      Expanded(
+                        child: Row(
+                          children: [
+                            BarangThumbnail(barang: barang, size: 34, radius: 9),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    barang.namaBarang,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.heading(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                      height: 1.25,
+                                    ),
+                                  ),
+                                  if (isEmpty)
+                                    Text(
+                                      'Stok Habis',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.body(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.danger,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      // Kolom 2: Sisa Stok (tabular)
+                      SizedBox(
+                        width: 64,
+                        child: Text(
+                          '${barang.stokBarang} ${barang.satuan}',
+                          textAlign: TextAlign.right,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.body(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.danger,
+                            height: 1.25,
+                          ).copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            // Kolom 3: Aksi Restock
+            Semantics(
+              button: true,
+              label: 'Restock ${barang.namaBarang}',
+              child: TactilePressScale(
+                pressedScale: 0.94,
+                child: Material(
+                  color: AppColors.danger,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      onRestock();
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 72,
+                        minHeight: 48,
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 10),
+                        child: Center(
+                          child: Text(
+                            'Restock',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Kartu peringatan stok menipis/habis (`LowStockCard`) dengan tombol `Restock`.
 class LowStockAlertCard extends StatelessWidget {
   const LowStockAlertCard({

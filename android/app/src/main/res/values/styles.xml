@@ -1,18 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Theme applied to the Android Window while the process is starting when the OS's Dark Mode setting is off -->
-    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <!-- Show a splash screen on the activity. Automatically removed when
-             the Flutter engine draws its first frame -->
-        <item name="android:windowBackground">@drawable/launch_background</item>
-    </style>
-    <!-- Theme applied to the Android Window as soon as the process has started.
-         This theme determines the color of the Android Window while your
-         Flutter UI initializes, as well as behind your Flutter UI while its
-         running.
-
-         This Theme is only used starting with V2 of Flutter's Android embedding. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Theme utama aplikasi setelah Splash Screen selesai -->
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
+        <item name="android:windowBackground">@color/splash_background</item>
+    </style>
+
+    <!-- AndroidX Core SplashScreen Theme (Codelab Step 3) -->
+    <style name="Theme.App.Starting" parent="Theme.SplashScreen">
+        <!-- 1. Warna latar belakang splash screen selaras dengan AppColors.surface -->
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="s">@color/splash_background</item>
+
+        <!-- 2. Ikon awal transparan agar tidak ada logo statis ganda sebelum animasi keluar -->
+        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="s">@android:color/transparent</item>
+
+        <!-- 3. Tema utama setelah splash screen selesai -->
+        <item name="postSplashScreenTheme">@style/NormalTheme</item>
     </style>
 </resources>

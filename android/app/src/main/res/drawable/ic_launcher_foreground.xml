@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Ikon telur solid DepotTelur36 (kurva Bezier identik BrandLockup, center di safe zone 66dp) -->
+    <path
+        android:fillColor="#121212"
+        android:pathData="M54,32.38 C65,32.38 72.5,50.38 72.5,60.38 C72.5,70.38 64.5,75.38 54,75.38 C43.5,75.38 35.5,70.38 35.5,60.38 C35.5,50.38 43,32.38 54,32.38 Z" />
+</vector>

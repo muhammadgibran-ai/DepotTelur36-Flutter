@@ -29,7 +29,6 @@ import 'package:depot_telur_36/viewmodels/transaction_crud_view_model.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
 import 'package:depot_telur_36/widgets/barang_thumbnail.dart';
 import 'package:depot_telur_36/widgets/dashboard_widgets.dart';
-import 'package:depot_telur_36/widgets/restock_monitor_widgets.dart';
 import 'package:depot_telur_36/widgets/ux_motion_widgets.dart';
 
 /// Navigasi terpusat pasca-login menuju Dashboard Beranda RBAC sesuai [session].
@@ -962,23 +961,11 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
           onReset: _handleResetSearchAndFilter,
         ),
       ] else ...[
-        ListenableBuilder(
-          listenable: _restockVm,
-          builder: (context, _) {
-            final snap = _restockVm.snapshot;
-            return RestockMonitorEntryBanner(
-              criticalCount: snap.criticalCount,
-              watchCount: snap.watchBandCount,
-              onTap: _openRestockMonitorScreen,
-            );
-          },
-        ),
-        const SizedBox(height: 10),
-        for (final item in lowItems) ...[
-          LowStockAlertCard(
-            barang: item,
-            onCardTap: _openRestockMonitorScreen,
-            onRestock: () => _handleRestockRequested(
+        if (lowItems.isNotEmpty) ...[
+          LowStockAlertTable(
+            items: lowItems,
+            onRowTap: (_) => _openRestockMonitorScreen(),
+            onRestock: (item) => _handleRestockRequested(
               item.namaBarang,
               item.stokBarang,
               item.satuan,

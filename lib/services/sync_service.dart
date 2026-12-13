@@ -51,6 +51,8 @@ class SyncService extends ChangeNotifier {
     DatabaseHelper? dbHelper,
     FirebaseFirestore? firestore,
     Connectivity? connectivity,
+    this.isAuthenticatedProvider,
+    this.authStateStream,
   })  : _dbHelper = dbHelper ?? DatabaseHelper.instance,
         _firestoreOverride = firestore,
         _connectivity = connectivity ?? Connectivity();
@@ -58,6 +60,10 @@ class SyncService extends ChangeNotifier {
   final DatabaseHelper _dbHelper;
   final FirebaseFirestore? _firestoreOverride;
   final Connectivity _connectivity;
+  final bool Function()? isAuthenticatedProvider;
+  final Stream<bool>? authStateStream;
+
+  bool get _isAuthenticated => isAuthenticatedProvider?.call() ?? true;
 
   FirebaseFirestore get _firestore =>
       _firestoreOverride ?? FirebaseFirestore.instance;
@@ -77,6 +83,7 @@ class SyncService extends ChangeNotifier {
   SyncState get state => _state;
 
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  StreamSubscription<bool>? _authStateSub;
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
       _firestoreSubs = [];
 
@@ -127,7 +134,7 @@ class SyncService extends ChangeNotifier {
       final wasOffline = !_state.isOnline;
       _updateState(_state.copyWith(isOnline: nowOnline));
 
-      if (nowOnline) {
+      if (nowOnline && _isAuthenticated) {
         _attachRealtimeListenersIfNeeded();
         if (wasOffline || _state.pendingCount > 0) {
           unawaited(syncNow());
@@ -135,7 +142,20 @@ class SyncService extends ChangeNotifier {
       }
     });
 
-    if (online) {
+    _authStateSub = authStateStream?.listen((isAuthed) {
+      if (_disposed) return;
+      if (isAuthed) {
+        if (_state.isOnline) {
+          _attachRealtimeListenersIfNeeded();
+          unawaited(syncNow());
+        }
+      } else {
+        _detachRealtimeListeners();
+        _cloudSeedChecked = false;
+      }
+    });
+
+    if (online && _isAuthenticated) {
       _attachRealtimeListenersIfNeeded();
       await syncNow();
     }
@@ -155,7 +175,7 @@ class SyncService extends ChangeNotifier {
     final results = await _connectivity.checkConnectivity();
     final online = _hasNetwork(results);
     _updateState(_state.copyWith(isOnline: online));
-    if (online) {
+    if (online && _isAuthenticated) {
       _attachRealtimeListenersIfNeeded();
       await syncNow();
     }
@@ -165,6 +185,17 @@ class SyncService extends ChangeNotifier {
   /// memastikan koleksi awal Firestore terbuat, dan menyegarkan count lokal.
   Future<void> syncNow() async {
     if (_disposed) return;
+    if (!_isAuthenticated) {
+      final remaining = await _dbHelper.getPendingSyncCount();
+      _updateState(
+        _state.copyWith(
+          isSyncing: false,
+          pendingCount: remaining,
+          clearError: true,
+        ),
+      );
+      return;
+    }
     if (_isSyncing) {
       _resyncRequested = true;
       return;
@@ -524,15 +555,21 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _detachRealtimeListeners() {
+    for (final sub in _firestoreSubs) {
+      sub.cancel();
+    }
+    _firestoreSubs.clear();
+    _listenersAttached = false;
+  }
+
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
     _connectivitySub?.cancel();
-    for (final sub in _firestoreSubs) {
-      sub.cancel();
-    }
-    _firestoreSubs.clear();
+    _authStateSub?.cancel();
+    _detachRealtimeListeners();
     _dataUpdatedController.close();
     super.dispose();
   }

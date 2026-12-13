@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -53,7 +54,17 @@ class _DepotTelur36AppState extends State<DepotTelur36App> {
     if (widget.authViewModelOverride == null) {
       final hasFirebase = Firebase.apps.isNotEmpty;
       final db = DatabaseHelper.instance;
-      final syncService = SyncService(dbHelper: db);
+      final syncService = SyncService(
+        dbHelper: db,
+        isAuthenticatedProvider: hasFirebase
+            ? () => FirebaseAuth.instance.currentUser != null
+            : () => false,
+        authStateStream: hasFirebase
+            ? FirebaseAuth.instance
+                .authStateChanges()
+                .map((user) => user != null)
+            : null,
+      );
       final inventoryRepository = InventoryRepository(
         dbHelper: db,
         syncService: syncService,

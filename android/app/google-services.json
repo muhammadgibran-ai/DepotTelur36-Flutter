@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "380650078791-giib66v8dpia0hancnd3re6effpc3fvo.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.depottelur36.app",
+            "certificate_hash": "5015ea9a1f8a4ca84bd6a5cfa540aa837fcc303e"
+          }
+        },
+        {
           "client_id": "380650078791-qchvfd1vr0hat88f6mkgnm10sd2fs7tm.apps.googleusercontent.com",
           "client_type": 3
         }
