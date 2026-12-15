@@ -65,8 +65,7 @@ class RekapOmzetViewModel extends ChangeNotifier {
         module: ActivityModule.laporan,
         action: ActivityAction.exportOmzet,
         entityLabel: 'Rekap Omzet (${period.label})',
-        description:
-            'Mengekspor laporan Rekap Omzet periode ${period.label} dalam format ${format.label} ($fileName).',
+        description: '${period.label} · ${format.label}',
         actor: session,
       ),
     );

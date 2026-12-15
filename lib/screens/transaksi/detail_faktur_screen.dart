@@ -176,10 +176,9 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
             final faktur = _resolveCurrentFaktur(vm);
             final details = faktur.details;
             final badgeLabel = switch (faktur.archiveStatus) {
-              TransactionArchiveStatus.archived => 'DIARSIPKAN · PERMANEN',
-              TransactionArchiveStatus.pendingApproval =>
-                'MENUNGGU PERSETUJUAN OWNER',
-              TransactionArchiveStatus.active => 'AUDIT READ-ONLY',
+              TransactionArchiveStatus.archived => 'DIARSIPKAN',
+              TransactionArchiveStatus.pendingApproval => 'MENUNGGU ACC',
+              TransactionArchiveStatus.active => 'TERKUNCI',
             };
 
             return Column(
@@ -230,7 +229,7 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Demi integritas audit, isi faktur masuk yang sudah tercatat bersifat final dan tidak dapat diedit maupun dihapus.',
+                                'Faktur ini terkunci. Jika salah input, arsipkan lalu buat faktur baru.',
                                 style: AppTypography.body(
                                   fontSize: 12,
                                   color: AppColors.textSecondary,
@@ -369,7 +368,7 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
                       TransactionArchiveAuditPanel(
                         docLabel: 'Faktur',
                         stockImpactDescription:
-                            'Saat disetujui/diarsipkan, penambahan stok ${details.length} barang akan dikurangi kembali secara atomik (jika stok masih mencukupi) dan faktur dikeluarkan dari rekap belanja.',
+                            'Stok masuk ${details.length} barang dikurangi lagi dan tidak masuk rekap belanja.',
                         archiveStatus: faktur.archiveStatus,
                         isOwner: vm.isOwner,
                         isSubmitting: vm.isSubmitting,

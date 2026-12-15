@@ -268,6 +268,12 @@ class LowStockAlertTable extends StatelessWidget {
     final borderColor = const Color(0xFFFCA5A5).withValues(alpha: 0.7);
     const dividerColor = Color(0xFFFECACA);
     const headerSurface = Color(0xFFFEE2E2);
+    final compact = MediaQuery.sizeOf(context).width < 360;
+    final hPad = compact ? 8.0 : 12.0;
+    final sisaGap = compact ? 4.0 : 8.0;
+    final sisaWidth = compact ? 52.0 : 64.0;
+    final actionGap = compact ? 6.0 : 10.0;
+    final actionWidth = compact ? 72.0 : 84.0;
 
     return Container(
       key: const ValueKey('low_stock_alert_table'),
@@ -280,10 +286,10 @@ class LowStockAlertTable extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Satu baris header kolom tabel yang ringkas & sejajar dengan setiap kolom data
+          // Satu baris header kolom tabel yang ringkas & sejajar piksel dengan setiap kolom data
           Container(
             color: headerSurface,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 8),
             child: Row(
               children: [
                 Expanded(
@@ -298,9 +304,9 @@ class LowStockAlertTable extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: sisaGap),
                 SizedBox(
-                  width: 64,
+                  width: sisaWidth,
                   child: Text(
                     'Sisa',
                     textAlign: TextAlign.right,
@@ -311,9 +317,9 @@ class LowStockAlertTable extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                SizedBox(width: actionGap),
                 SizedBox(
-                  width: 72,
+                  width: actionWidth,
                   child: Text(
                     'Aksi',
                     textAlign: TextAlign.center,
@@ -333,6 +339,12 @@ class LowStockAlertTable extends StatelessWidget {
             _LowStockTableRow(
               barang: items[i],
               isEven: i.isEven,
+              compact: compact,
+              hPad: hPad,
+              sisaGap: sisaGap,
+              sisaWidth: sisaWidth,
+              actionGap: actionGap,
+              actionWidth: actionWidth,
               entryTapKey: i == 0
                   ? const ValueKey('home_open_restock_monitor_btn')
                   : null,
@@ -352,6 +364,12 @@ class _LowStockTableRow extends StatelessWidget {
   const _LowStockTableRow({
     required this.barang,
     required this.isEven,
+    required this.compact,
+    required this.hPad,
+    required this.sisaGap,
+    required this.sisaWidth,
+    required this.actionGap,
+    required this.actionWidth,
     required this.onRestock,
     this.entryTapKey,
     this.onTap,
@@ -359,6 +377,12 @@ class _LowStockTableRow extends StatelessWidget {
 
   final Barang barang;
   final bool isEven;
+  final bool compact;
+  final double hPad;
+  final double sisaGap;
+  final double sisaWidth;
+  final double actionGap;
+  final double actionWidth;
   final VoidCallback onRestock;
   final Key? entryTapKey;
   final VoidCallback? onTap;
@@ -366,12 +390,11 @@ class _LowStockTableRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isEmpty = barang.stokBarang <= 0;
-    final compact = MediaQuery.sizeOf(context).width < 360;
 
     return Material(
       color: isEven ? AppColors.surface : const Color(0xFFFFFAFA),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 6),
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -434,10 +457,10 @@ class _LowStockTableRow extends StatelessWidget {
                           ],
                         ),
                       ),
-                      SizedBox(width: compact ? 4 : 8),
-                      // Kolom 2: Sisa Stok (tabular)
+                      SizedBox(width: sisaGap),
+                      // Kolom 2: Sisa Stok (tabular, lebar identik dengan header Sisa)
                       SizedBox(
-                        width: compact ? 52 : 64,
+                        width: sisaWidth,
                         child: Text(
                           '${barang.stokBarang} ${barang.satuan}',
                           textAlign: TextAlign.right,
@@ -458,28 +481,25 @@ class _LowStockTableRow extends StatelessWidget {
                 ),
               ),
             ),
-            SizedBox(width: compact ? 6 : 10),
-            // Kolom 3: Aksi Restock
-            Semantics(
-              button: true,
-              label: 'Restock ${barang.namaBarang}',
-              child: TactilePressScale(
-                pressedScale: 0.94,
-                child: Material(
-                  color: AppColors.danger,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      onRestock();
-                    },
+            SizedBox(width: actionGap),
+            // Kolom 3: Aksi Restock (lebar identik dengan header Aksi)
+            SizedBox(
+              width: actionWidth,
+              height: 48,
+              child: Semantics(
+                button: true,
+                label: 'Restock ${barang.namaBarang}',
+                child: TactilePressScale(
+                  pressedScale: 0.94,
+                  child: Material(
+                    color: AppColors.danger,
                     borderRadius: BorderRadius.circular(10),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minWidth: compact ? 64 : 72,
-                        maxWidth: compact ? 76 : 96,
-                        minHeight: 48,
-                      ),
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        onRestock();
+                      },
+                      borderRadius: BorderRadius.circular(10),
                       child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: compact ? 6 : 10,
@@ -1327,37 +1347,17 @@ class _NotificationTile extends StatelessWidget {
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    item.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.heading(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                                AnimatedBadgePop(
-                                  visible: !item.isRead,
-                                  badgeKey: ValueKey('notif_dot_${item.id}'),
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 6),
-                                    child: Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: const BoxDecoration(
-                                        color: AppColors.danger,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                            Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.heading(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
                             ),
                             const SizedBox(height: 2),
                             Text(
@@ -1370,6 +1370,21 @@ class _NotificationTile extends StatelessWidget {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      AnimatedBadgePop(
+                        visible: !item.isRead,
+                        badgeKey: ValueKey('notif_dot_${item.id}'),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: AppColors.danger,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
                         ),
                       ),
                       if (onRestock != null) ...[

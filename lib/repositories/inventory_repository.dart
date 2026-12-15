@@ -414,9 +414,8 @@ class InventoryRepository {
             : ActivityAction.createBarang,
         entityId: barang.remoteId,
         entityLabel: cleanNama,
-        description: isUpdate
-            ? 'Memperbarui barang "$cleanNama" (stok $stokBarang $cleanSatuan, harga ${formatRupiah(hargaSatuan)}).'
-            : 'Menambahkan barang baru "$cleanNama" (stok $stokBarang $cleanSatuan, harga ${formatRupiah(hargaSatuan)}).',
+        description:
+            '$cleanNama · Stok $stokBarang $cleanSatuan · ${formatRupiah(hargaSatuan)}',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -451,8 +450,7 @@ class InventoryRepository {
         module: ActivityModule.harga,
         action: ActivityAction.updateHargaBatch,
         entityLabel: '${hargaById.length} Barang',
-        description:
-            'Memperbarui harga jual satuan untuk ${hargaById.length} komoditas pada menu Atur Harga.',
+        description: '${hargaById.length} barang diperbarui',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -476,8 +474,7 @@ class InventoryRepository {
         action: ActivityAction.deleteBarang,
         entityId: target?.remoteId ?? '$idBarang',
         entityLabel: target?.namaBarang ?? 'Barang #$idBarang',
-        description:
-            'Menghapus barang "${target?.namaBarang ?? '#$idBarang'}" dari master katalog.',
+        description: target?.namaBarang ?? '#$idBarang',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -542,9 +539,7 @@ class InventoryRepository {
             : ActivityAction.createSupplier,
         entityId: supplier.remoteId,
         entityLabel: cleanNama,
-        description: isUpdate
-            ? 'Memperbarui data supplier "$cleanNama" ($cleanTelp).'
-            : 'Menambahkan supplier baru "$cleanNama" ($cleanTelp).',
+        description: '$cleanNama · $cleanTelp',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -568,8 +563,7 @@ class InventoryRepository {
         action: ActivityAction.deleteSupplier,
         entityId: target?.remoteId ?? '$idSupplier',
         entityLabel: target?.namaSupplier ?? 'Supplier #$idSupplier',
-        description:
-            'Menghapus supplier "${target?.namaSupplier ?? '#$idSupplier'}" dari master data.',
+        description: target?.namaSupplier ?? '#$idSupplier',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -612,9 +606,7 @@ class InventoryRepository {
             : ActivityAction.createCustomer,
         entityId: customer.remoteId,
         entityLabel: cleanNama,
-        description: isUpdate
-            ? 'Memperbarui nama pelanggan "$cleanNama".'
-            : 'Menambahkan pelanggan baru "$cleanNama".',
+        description: cleanNama,
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -638,8 +630,7 @@ class InventoryRepository {
         action: ActivityAction.deleteCustomer,
         entityId: target?.remoteId ?? '$idCustomer',
         entityLabel: target?.namaCustomer ?? 'Pelanggan #$idCustomer',
-        description:
-            'Menghapus pelanggan "${target?.namaCustomer ?? '#$idCustomer'}" dari master data.',
+        description: target?.namaCustomer ?? '#$idCustomer',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -856,9 +847,8 @@ class InventoryRepository {
             : ActivityAction.updatePetugas,
         entityId: petugas.remoteId,
         entityLabel: cleanNama,
-        description: isCreate
-            ? 'Mendaftarkan akun ${role.label} baru "$cleanNama"${resolvedEmail.isNotEmpty ? ' ($resolvedEmail)' : ''}.'
-            : 'Memperbarui akun petugas "$cleanNama" (peran ${role.label}).',
+        description:
+            '$cleanNama (${role == UserRole.owner ? 'Owner' : 'Petugas'})${resolvedEmail.isNotEmpty ? ' · $resolvedEmail' : ''}',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -890,8 +880,7 @@ class InventoryRepository {
         action: ActivityAction.deletePetugas,
         entityId: target.remoteId,
         entityLabel: target.namaPetugas,
-        description:
-            'Menghapus akun ${target.role.label} "${target.namaPetugas}" (${target.email}).',
+        description: '${target.namaPetugas} (${target.email})',
       );
       await _afterLocalWrite();
     } on StateError catch (e) {
@@ -1102,7 +1091,7 @@ class InventoryRepository {
         entityId: faktur.remoteId,
         entityLabel: cleanNoFaktur,
         description:
-            'Mencatat Faktur $cleanNoFaktur dari ${supplier.namaSupplier} (${details.length} jenis barang, total ${formatRupiah(total)}).',
+            '$cleanNoFaktur · ${supplier.namaSupplier} · ${details.length} item · ${formatRupiah(total)}',
         fallbackActorName: petugas.namaPetugas,
         fallbackActorRemoteId: petugas.remoteId,
         fallbackActorRole: petugas.role,
@@ -1170,7 +1159,7 @@ class InventoryRepository {
         entityId: faktur.remoteId,
         entityLabel: faktur.noFaktur,
         description:
-            'Mengajukan pengarsipan Faktur ${faktur.noFaktur} (${formatRupiah(faktur.total)}) untuk menunggu persetujuan Owner. Alasan: $cleanReason',
+            '${faktur.noFaktur} (${formatRupiah(faktur.total)}) · Alasan: $cleanReason',
         actor: actor,
       );
       await _afterLocalWrite();
@@ -1231,9 +1220,8 @@ class InventoryRepository {
             : ActivityAction.approveArchiveFaktur,
         entityId: faktur.remoteId,
         entityLabel: faktur.noFaktur,
-        description: directArchive
-            ? 'Mengarsipkan Faktur ${faktur.noFaktur} (${formatRupiah(faktur.total)}) secara langsung; stok masuk dikurangi kembali. Alasan: $finalReason'
-            : 'Menyetujui pengajuan arsip Faktur ${faktur.noFaktur} (${formatRupiah(faktur.total)}); stok masuk dikurangi kembali. Alasan: $finalReason',
+        description:
+            '${faktur.noFaktur} (${formatRupiah(faktur.total)}) · Alasan: $finalReason',
         actor: actor,
       );
       await _afterLocalWrite();
@@ -1278,7 +1266,7 @@ class InventoryRepository {
         entityId: faktur.remoteId,
         entityLabel: faktur.noFaktur,
         description:
-            'Menolak pengajuan arsip Faktur ${faktur.noFaktur}; transaksi tetap aktif.${cleanNote != null && cleanNote.isNotEmpty ? ' Catatan: $cleanNote' : ''}',
+            '${faktur.noFaktur}${cleanNote != null && cleanNote.isNotEmpty ? ' · $cleanNote' : ''}',
         actor: actor,
       );
       await _afterLocalWrite();
@@ -1340,7 +1328,7 @@ class InventoryRepository {
         entityId: nota.remoteId,
         entityLabel: 'Nota #$idNota',
         description:
-            'Membuat Nota #$idNota untuk ${customer.namaCustomer} (${details.length} jenis barang, total ${formatRupiah(total)}).',
+            'Nota #$idNota · ${customer.namaCustomer} · ${details.length} item · ${formatRupiah(total)}',
         fallbackActorName: petugas.namaPetugas,
         fallbackActorRemoteId: petugas.remoteId,
         fallbackActorRole: petugas.role,
@@ -1388,7 +1376,7 @@ class InventoryRepository {
         entityId: nota.remoteId,
         entityLabel: 'Nota #$id',
         description:
-            'Mengajukan pengarsipan Nota #$id (${formatRupiah(nota.total)}) untuk menunggu persetujuan Owner. Alasan: $cleanReason',
+            'Nota #$id (${formatRupiah(nota.total)}) · Alasan: $cleanReason',
         actor: actor,
       );
       await _afterLocalWrite();
@@ -1449,9 +1437,8 @@ class InventoryRepository {
             : ActivityAction.approveArchiveNota,
         entityId: nota.remoteId,
         entityLabel: 'Nota #$id',
-        description: directArchive
-            ? 'Mengarsipkan Nota #$id (${formatRupiah(nota.total)}) secara langsung; stok terjual dikembalikan dan dikeluarkan dari omzet. Alasan: $finalReason'
-            : 'Menyetujui pengajuan arsip Nota #$id (${formatRupiah(nota.total)}); stok terjual dikembalikan dan dikeluarkan dari omzet. Alasan: $finalReason',
+        description:
+            'Nota #$id (${formatRupiah(nota.total)}) · Alasan: $finalReason',
         actor: actor,
       );
       await _afterLocalWrite();
@@ -1496,7 +1483,7 @@ class InventoryRepository {
         entityId: nota.remoteId,
         entityLabel: 'Nota #$id',
         description:
-            'Menolak pengajuan arsip Nota #$id; transaksi tetap aktif.${cleanNote != null && cleanNote.isNotEmpty ? ' Catatan: $cleanNote' : ''}',
+            'Nota #$id${cleanNote != null && cleanNote.isNotEmpty ? ' · $cleanNote' : ''}',
         actor: actor,
       );
       await _afterLocalWrite();

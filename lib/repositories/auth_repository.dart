@@ -278,8 +278,7 @@ class AuthRepository {
       await _recordAuthActivity(
         session: session,
         action: ActivityAction.login,
-        description:
-            'Masuk ke sistem sebagai ${session.role.label} melalui Email/ID Akun (${session.email}).',
+        description: 'Via Email (${session.email})',
       );
       return session;
     } on AuthGatewayException catch (e) {
@@ -409,8 +408,7 @@ class AuthRepository {
     await _recordAuthActivity(
       session: session,
       action: ActivityAction.login,
-      description:
-          'Masuk ke sistem sebagai ${session.role.label} melalui Google Sign-In (${session.email}).',
+      description: 'Via Google (${session.email})',
     );
     return session;
   }
@@ -464,8 +462,7 @@ class AuthRepository {
       await _recordAuthActivity(
         session: currentSession,
         action: ActivityAction.logout,
-        description:
-            'Keluar dari sesi ${currentSession.role.label} (${currentSession.displayName}).',
+        description: 'Keluar dari aplikasi',
       );
     }
     await prefs.remove(sessionStorageKey);
@@ -508,8 +505,7 @@ class AuthRepository {
     await _recordAuthActivity(
       session: session,
       action: ActivityAction.login,
-      description:
-          'Masuk ke sistem secara offline sebagai ${session.role.label} (${session.displayName}).',
+      description: 'Login offline',
     );
     return session;
   }
@@ -536,8 +532,7 @@ class AuthRepository {
     await _recordAuthActivity(
       session: session,
       action: ActivityAction.login,
-      description:
-          'Masuk ke sistem secara lokal sebagai ${session.role.label} (${session.displayName}).',
+      description: 'Login lokal',
     );
     return session;
   }

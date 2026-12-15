@@ -1509,7 +1509,7 @@ class _TransactionArchiveAuditPanelState
             _mode == _ArchiveComposerMode.direct) &&
         text.length < 5) {
       setState(() {
-        _localError = 'Alasan pengarsipan wajib diisi minimal 5 karakter.';
+        _localError = 'Isi alasan minimal 5 karakter.';
       });
       return;
     }
@@ -1565,7 +1565,7 @@ class _TransactionArchiveAuditPanelState
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Diarsipkan Permanen (Satu Arah)',
+                    'Diarsipkan Permanen',
                     style: AppTypography.heading(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
@@ -1603,7 +1603,7 @@ class _TransactionArchiveAuditPanelState
               ),
             const SizedBox(height: 6),
             Text(
-              'Dokumen ini tidak dapat dipulihkan dan telah dikeluarkan dari perhitungan stok aktif, rekap omzet, serta pemantauan restok.',
+              'Tidak bisa dipulihkan dan sudah keluar dari stok aktif serta rekap.',
               style: AppTypography.body(
                 fontSize: 11.5,
                 color: AppColors.textSecondary,
@@ -1637,7 +1637,7 @@ class _TransactionArchiveAuditPanelState
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Menunggu Persetujuan Owner',
+                    'Menunggu ACC Owner',
                     style: AppTypography.heading(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
@@ -1665,7 +1665,7 @@ class _TransactionArchiveAuditPanelState
               ),
             const SizedBox(height: 6),
             Text(
-              'Transaksi masih aktif. Stok dan laporan inti tidak berubah sampai Owner memberikan keputusan.',
+              'Transaksi masih aktif. Stok dan rekap belum berubah.',
               style: AppTypography.body(
                 fontSize: 11.5,
                 color: const Color(0xFF92400E),
@@ -1722,7 +1722,7 @@ class _TransactionArchiveAuditPanelState
             ] else ...[
               const SizedBox(height: 8),
               Text(
-                'Menunggu peninjauan dari Owner sesuai prinsip pemisahan tugas (Segregation of Duties).',
+                'Menunggu keputusan Owner.',
                 style: AppTypography.body(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
@@ -1770,7 +1770,7 @@ class _TransactionArchiveAuditPanelState
             ),
           ],
           Text(
-            'Tindakan Pengarsipan (Pengganti Hapus)',
+            'Arsipkan ${widget.docLabel}',
             style: AppTypography.heading(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
@@ -1780,8 +1780,8 @@ class _TransactionArchiveAuditPanelState
           const SizedBox(height: 4),
           Text(
             widget.isOwner
-                ? 'Owner dapat mengarsipkan langsung (permanen satu arah) atau mengajukan arsip untuk ditinjau. ${widget.stockImpactDescription}'
-                : 'Petugas dapat mengajukan pengarsipan dengan alasan jelas. Stok dan laporan baru disesuaikan setelah Owner menyetujui.',
+                ? 'Permanen, tidak bisa dibatalkan. ${widget.stockImpactDescription}'
+                : 'Ajukan arsip dengan alasan. Stok dan rekap berubah setelah Owner setuju.',
             style: AppTypography.body(
               fontSize: 12,
               color: AppColors.textSecondary,
@@ -1790,51 +1790,24 @@ class _TransactionArchiveAuditPanelState
           ),
           const SizedBox(height: 12),
           if (widget.isOwner)
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const ValueKey('request_archive_toggle_btn'),
-                    onPressed: widget.isSubmitting
-                        ? null
-                        : () => _openMode(_ArchiveComposerMode.request),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                      foregroundColor: AppColors.ink,
-                      side: const BorderSide(color: AppColors.borderSubtle),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: const FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text('Ajukan Arsip'),
-                    ),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('direct_archive_toggle_btn'),
+                onPressed: widget.isSubmitting
+                    ? null
+                    : () => _openMode(_ArchiveComposerMode.direct),
+                icon: const Icon(Icons.archive_outlined, size: 18),
+                label: const Text('Arsipkan Langsung'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  backgroundColor: AppColors.ink,
+                  foregroundColor: AppColors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const ValueKey('direct_archive_toggle_btn'),
-                    onPressed: widget.isSubmitting
-                        ? null
-                        : () => _openMode(_ArchiveComposerMode.direct),
-                    icon: const Icon(Icons.archive_outlined, size: 18),
-                    label: const FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text('Arsipkan Langsung'),
-                    ),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                      backgroundColor: AppColors.ink,
-                      foregroundColor: AppColors.surface,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             )
           else
             SizedBox(
@@ -1845,7 +1818,7 @@ class _TransactionArchiveAuditPanelState
                     ? null
                     : () => _openMode(_ArchiveComposerMode.request),
                 icon: const Icon(Icons.outbox_rounded, size: 18),
-                label: Text('Ajukan Pengarsipan ${widget.docLabel}'),
+                label: Text('Ajukan Arsip ${widget.docLabel}'),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(0, 48),
                   backgroundColor: AppColors.ink,
@@ -1868,32 +1841,24 @@ class _TransactionArchiveAuditPanelState
     final isDangerConfirm = _mode == _ArchiveComposerMode.direct ||
         _mode == _ArchiveComposerMode.approve;
     final title = switch (_mode) {
-      _ArchiveComposerMode.request =>
-        'Alasan Pengajuan Arsip ${widget.docLabel} (Wajib)',
-      _ArchiveComposerMode.direct =>
-        'Konfirmasi Arsip Langsung Permanen (Wajib Alasan)',
-      _ArchiveComposerMode.approve =>
-        'Setujui Pengarsipan Permanen (Catatan Opsional)',
-      _ArchiveComposerMode.reject =>
-        'Tolak Pengajuan Arsip (Catatan Opsional)',
+      _ArchiveComposerMode.request => 'Alasan pengajuan',
+      _ArchiveComposerMode.direct => 'Alasan arsip permanen',
+      _ArchiveComposerMode.approve => 'Catatan persetujuan (opsional)',
+      _ArchiveComposerMode.reject => 'Alasan penolakan (opsional)',
       _ArchiveComposerMode.none => '',
     };
     final hint = switch (_mode) {
-      _ArchiveComposerMode.request =>
-        'cth: Salah pilih pelanggan saat input kasir',
-      _ArchiveComposerMode.direct =>
-        'cth: Transaksi ganda yang perlu dibatalkan audit',
-      _ArchiveComposerMode.approve =>
-        'cth: Sudah dicek fisik dan disetujui untuk arsip',
-      _ArchiveComposerMode.reject =>
-        'cth: Nota sudah sesuai fisik barang keluar',
+      _ArchiveComposerMode.request => 'Misal: salah pilih pelanggan',
+      _ArchiveComposerMode.direct => 'Misal: transaksi ganda',
+      _ArchiveComposerMode.approve => 'Misal: sudah dicek fisik',
+      _ArchiveComposerMode.reject => 'Misal: barang sudah sesuai fisik',
       _ArchiveComposerMode.none => '',
     };
     final confirmLabel = switch (_mode) {
-      _ArchiveComposerMode.request => 'Kirim Pengajuan',
-      _ArchiveComposerMode.direct => 'Ya, Arsipkan Permanen',
-      _ArchiveComposerMode.approve => 'Ya, Setujui & Arsipkan',
-      _ArchiveComposerMode.reject => 'Ya, Tolak Pengajuan',
+      _ArchiveComposerMode.request => 'Kirim',
+      _ArchiveComposerMode.direct => 'Arsipkan',
+      _ArchiveComposerMode.approve => 'Setujui',
+      _ArchiveComposerMode.reject => 'Tolak',
       _ArchiveComposerMode.none => '',
     };
 
@@ -1925,7 +1890,7 @@ class _TransactionArchiveAuditPanelState
           if (isDangerConfirm) ...[
             const SizedBox(height: 4),
             Text(
-              'Perhatian: pengarsipan bersifat permanen satu arah dan tidak dapat dibatalkan. ${widget.stockImpactDescription}',
+              'Tindakan ini permanen dan tidak bisa dibatalkan.',
               style: AppTypography.body(
                 fontSize: 11.5,
                 color: const Color(0xFF92400E),

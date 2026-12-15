@@ -898,34 +898,13 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
       ),
       const SizedBox(height: 18),
       // Shortcut Grid Beranda
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              session.isOwner ? 'Fungsi Manajerial' : 'Fungsi Operasional',
-              style: AppTypography.heading(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              session.isOwner ? 'Khusus Owner' : 'Kasir & Gudang',
-              textAlign: TextAlign.right,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.body(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: session.isOwner
-                    ? AppColors.warning
-                    : AppColors.textSecondary,
-              ),
-            ),
-          ),
-        ],
+      Text(
+        session.isOwner ? 'Fungsi Manajerial' : 'Fungsi Operasional',
+        style: AppTypography.heading(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary,
+        ),
       ),
       const SizedBox(height: 10),
       Row(

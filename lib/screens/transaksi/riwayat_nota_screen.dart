@@ -106,6 +106,55 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
     }
   }
 
+  Future<void> _confirmClearArchivedView() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Bersihkan tampilan arsip?',
+          style: AppTypography.heading(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Text(
+          'Kartu arsip akan disembunyikan dari daftar ini. Data tetap tersimpan untuk audit dan bisa ditampilkan lagi kapan saja.',
+          style: AppTypography.body(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm_clear_archived_nota_btn'),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(88, 48),
+              backgroundColor: AppColors.ink,
+              foregroundColor: AppColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Bersihkan'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      _dismissedMessage = null;
+      await widget.viewModel.clearVisibleArchivedNotas();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -188,6 +237,52 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                         vm.clearMessages();
                       },
                     ),
+                    if (vm.isOwner &&
+                        vm.notaArchiveFilter ==
+                            TransactionArchiveFilter.arsip &&
+                        vm.archivedNotaCount > 0) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Data arsip tetap aman untuk audit',
+                                style: AppTypography.body(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              key: const ValueKey('clear_archived_nota_btn'),
+                              onPressed: _confirmClearArchivedView,
+                              icon: const Icon(
+                                Icons.cleaning_services_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Bersihkan'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.ink,
+                                minimumSize: const Size(48, 48),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     if (vm.isLoading && vm.notas.isEmpty)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 40),
@@ -218,9 +313,11 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                                 TransactionArchiveFilter.aktif =>
                                   'Belum ada nota aktif',
                                 TransactionArchiveFilter.menungguPersetujuan =>
-                                  'Tidak ada pengajuan arsip nota',
+                                  'Tidak ada pengajuan arsip',
                                 TransactionArchiveFilter.arsip =>
-                                  'Belum ada nota yang diarsipkan',
+                                  vm.hiddenArchivedNotaCount > 0
+                                      ? 'Tampilan arsip bersih'
+                                      : 'Belum ada nota yang diarsipkan',
                               },
                               style: AppTypography.heading(
                                 fontSize: 15,
@@ -231,11 +328,13 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                             Text(
                               switch (vm.notaArchiveFilter) {
                                 TransactionArchiveFilter.aktif =>
-                                  'Transaksi kasir yang tercatat akan tampil di daftar ini secara langsung.',
+                                  'Transaksi kasir yang tercatat akan tampil di sini.',
                                 TransactionArchiveFilter.menungguPersetujuan =>
-                                  'Pengajuan pengarsipan dari petugas yang menunggu keputusan Owner akan muncul di sini.',
+                                  'Pengajuan arsip dari petugas akan muncul di sini.',
                                 TransactionArchiveFilter.arsip =>
-                                  'Nota yang telah diarsipkan permanen tersimpan di sini sebagai bukti audit tanpa memengaruhi omzet.',
+                                  vm.hiddenArchivedNotaCount > 0
+                                      ? '${vm.hiddenArchivedNotaCount} arsip disembunyikan. Data tetap aman untuk audit.'
+                                      : 'Nota yang diarsipkan tersimpan di sini tanpa memengaruhi omzet.',
                               },
                               textAlign: TextAlign.center,
                               style: AppTypography.body(
@@ -243,10 +342,42 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                                 color: AppColors.textSecondary,
                               ),
                             ),
+                            if (vm.isOwner &&
+                                vm.notaArchiveFilter ==
+                                    TransactionArchiveFilter.arsip &&
+                                vm.hiddenArchivedNotaCount > 0) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                key: const ValueKey(
+                                  'restore_hidden_archived_nota_btn',
+                                ),
+                                onPressed: () {
+                                  _dismissedMessage = null;
+                                  vm.restoreHiddenArchivedNotas();
+                                },
+                                icon: const Icon(
+                                  Icons.visibility_outlined,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  'Tampilkan ${vm.hiddenArchivedNotaCount} arsip tersembunyi',
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                  foregroundColor: AppColors.ink,
+                                  side: const BorderSide(
+                                    color: AppColors.borderSubtle,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       )
-                    else
+                    else ...[
                       for (var i = 0; i < notas.length; i++) ...[
                         Builder(
                           builder: (context) {
@@ -294,6 +425,33 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                         ),
                         const SizedBox(height: 10),
                       ],
+                      if (vm.isOwner &&
+                          vm.notaArchiveFilter ==
+                              TransactionArchiveFilter.arsip &&
+                          vm.hiddenArchivedNotaCount > 0)
+                        Center(
+                          child: TextButton.icon(
+                            key: const ValueKey(
+                              'restore_hidden_archived_nota_btn',
+                            ),
+                            onPressed: () {
+                              _dismissedMessage = null;
+                              vm.restoreHiddenArchivedNotas();
+                            },
+                            icon: const Icon(
+                              Icons.visibility_outlined,
+                              size: 16,
+                            ),
+                            label: Text(
+                              'Tampilkan ${vm.hiddenArchivedNotaCount} arsip tersembunyi',
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.textSecondary,
+                              minimumSize: const Size(48, 48),
+                            ),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),

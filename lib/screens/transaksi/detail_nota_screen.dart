@@ -176,17 +176,16 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
             final nota = _resolveCurrentNota(vm);
             final details = nota.details;
             final badgeLabel = switch (nota.archiveStatus) {
-              TransactionArchiveStatus.archived => 'DIARSIPKAN · PERMANEN',
-              TransactionArchiveStatus.pendingApproval =>
-                'MENUNGGU PERSETUJUAN OWNER',
-              TransactionArchiveStatus.active => 'AUDIT READ-ONLY',
+              TransactionArchiveStatus.archived => 'DIARSIPKAN',
+              TransactionArchiveStatus.pendingApproval => 'MENUNGGU ACC',
+              TransactionArchiveStatus.active => 'TERKUNCI',
             };
 
             return Column(
               children: [
                 MasterAmberHeader(
                   title: 'Detail Nota #${nota.idNota ?? '-'}',
-                  subtitle: 'Dokumen penjualan final (tidak dapat diubah atau dihapus)',
+                  subtitle: 'Data final, tidak bisa diubah atau dihapus',
                   showBackButton: true,
                   onBack: () => Navigator.of(context).pop(_hasChanged),
                   badgeLabel: badgeLabel,
@@ -230,7 +229,7 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Demi integritas audit, isi nota yang sudah tercatat bersifat final dan tidak dapat diedit maupun dihapus.',
+                                'Nota ini terkunci. Jika salah input, arsipkan lalu buat nota baru.',
                                 style: AppTypography.body(
                                   fontSize: 12,
                                   color: AppColors.textSecondary,
@@ -369,7 +368,7 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
                       TransactionArchiveAuditPanel(
                         docLabel: 'Nota',
                         stockImpactDescription:
-                            'Saat disetujui/diarsipkan, stok ${details.length} barang terjual dikembalikan otomatis dan nota dikeluarkan dari rekap omzet.',
+                            'Stok ${details.length} barang kembali otomatis dan tidak masuk rekap omzet.',
                         archiveStatus: nota.archiveStatus,
                         isOwner: vm.isOwner,
                         isSubmitting: vm.isSubmitting,

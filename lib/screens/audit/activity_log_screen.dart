@@ -189,9 +189,9 @@ class _ActivityLogScreenState extends State<ActivityLogScreen> {
             children: [
               MasterAmberHeader(
                 title: 'Log Aktivitas',
-                subtitle: 'Audit operasional pelaku, aksi, hari, dan jam',
+                subtitle: 'Riwayat aktivitas toko',
                 showBackButton: true,
-                badgeLabel: 'OWNER ONLY',
+                badgeLabel: 'OWNER',
                 actionLabel: vm.isExporting ? '...' : 'CSV',
                 actionIcon: Icons.download_rounded,
                 onAction: vm.isExporting ? null : _handleExportCsv,
@@ -397,40 +397,90 @@ class _ActivityLogCard extends StatelessWidget {
     };
   }
 
+  String _compactSummary(ActivityLog log) {
+    final raw = log.description.trim();
+    if (raw.isEmpty) return log.entityLabel;
+
+    // Ringkas otomatis format log lama yang tersimpan di SQLite/Firestore
+    if (log.action == ActivityAction.logout) {
+      return 'Keluar dari aplikasi';
+    }
+    if (log.action == ActivityAction.login) {
+      final emailMatch = RegExp(r'\(([^)]+@[^)]+)\)').firstMatch(raw);
+      if (raw.contains('Google')) {
+        return emailMatch != null ? 'Via Google (${emailMatch.group(1)})' : 'Via Google';
+      }
+      if (raw.contains('Email/ID Akun')) {
+        return emailMatch != null ? 'Via Email (${emailMatch.group(1)})' : 'Via Email';
+      }
+      if (raw.contains('offline')) return 'Login offline';
+      if (raw.contains('lokal')) return 'Login lokal';
+    }
+
+    var text = raw
+        .replaceFirst(RegExp(r'^Mengajukan pengarsipan\s+'), '')
+        .replaceFirst(RegExp(r'^Mengarsipkan\s+'), '')
+        .replaceFirst(RegExp(r'^Menyetujui pengajuan arsip\s+'), '')
+        .replaceFirst(RegExp(r'^Menolak pengajuan arsip\s+'), '')
+        .replaceFirst(RegExp(r'^Membuat\s+'), '')
+        .replaceFirst(RegExp(r'^Mencatat\s+'), '')
+        .replaceAll(' untuk menunggu persetujuan Owner.', ' ·')
+        .replaceAll(
+          ' secara langsung; stok terjual dikembalikan dan dikeluarkan dari omzet.',
+          ' ·',
+        )
+        .replaceAll(
+          '; stok terjual dikembalikan dan dikeluarkan dari omzet.',
+          ' ·',
+        )
+        .replaceAll(' secara langsung; stok masuk dikurangi kembali.', ' ·')
+        .replaceAll('; stok masuk dikurangi kembali.', ' ·')
+        .replaceAll('; transaksi tetap aktif.', '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (text.endsWith('·')) {
+      text = text.substring(0, text.length - 1).trim();
+    }
+    return text;
+  }
+
   @override
   Widget build(BuildContext context) {
     final badge = _styleForAction(log.action);
     final isOwnerActor = log.actorRole == UserRole.owner;
+    final roleShort = isOwnerActor ? 'Owner' : 'Petugas';
+    final summary = _compactSummary(log);
 
     return Material(
       color: AppColors.surface,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         key: ValueKey('activity_log_card_${log.remoteId}'),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: AppColors.borderSubtle),
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 38,
-                height: 38,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
                   color: badge.bg,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(badge.icon, size: 19, color: badge.fg),
+                child: Icon(badge.icon, size: 18, color: badge.fg),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Row(
                       children: [
@@ -451,15 +501,15 @@ class _ActivityLogCard extends StatelessWidget {
                           style: AppTypography.body(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.ink,
+                            color: AppColors.textSecondary,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Wrap(
                       spacing: 6,
-                      runSpacing: 4,
+                      runSpacing: 2,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
@@ -472,8 +522,8 @@ class _ActivityLogCard extends StatelessWidget {
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
+                            horizontal: 6,
+                            vertical: 1.5,
                           ),
                           decoration: BoxDecoration(
                             color: isOwnerActor
@@ -482,7 +532,7 @@ class _ActivityLogCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
-                            log.actorRole.label,
+                            roleShort,
                             style: AppTypography.body(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -494,26 +544,19 @@ class _ActivityLogCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      log.description,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.body(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                        height: 1.35,
+                    if (summary.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.body(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                          height: 1.3,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      formatHariTanggalJam(log.createdAt),
-                      style: AppTypography.body(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),

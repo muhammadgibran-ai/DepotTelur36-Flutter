@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:depot_telur_36/models/auth_session.dart';
 import 'package:depot_telur_36/models/barang.dart';
@@ -484,6 +485,11 @@ class TransactionCrudViewModel extends ChangeNotifier {
   int? _pendingRestockSupplierId;
   String? _pendingRestockSupplierRemoteId;
 
+  static const String hiddenArchivedNotaIdsKey =
+      'dt36_hidden_archived_nota_ids';
+  static const String hiddenArchivedFakturIdsKey =
+      'dt36_hidden_archived_faktur_ids';
+
   // Filter Riwayat Nota (Screen 16) & Riwayat Faktur (Screen 18)
   String _notaHistoryQuery = '';
   NotaHistoryDateFilter _notaDateFilter = NotaHistoryDateFilter.semua;
@@ -492,6 +498,9 @@ class TransactionCrudViewModel extends ChangeNotifier {
   String? _fakturSupplierFilterRemoteId;
   TransactionArchiveFilter _fakturArchiveFilter =
       TransactionArchiveFilter.aktif;
+  final Set<String> _hiddenArchivedNotaKeys = <String>{};
+  final Set<String> _hiddenArchivedFakturKeys = <String>{};
+  bool _hiddenArchivePrefsLoaded = false;
 
   // Getters
   AuthSession get session => _session;
@@ -509,15 +518,39 @@ class TransactionCrudViewModel extends ChangeNotifier {
   List<Faktur> get fakturs => _fakturs;
   List<Nota> get notas => _notas;
 
+  static String _notaArchiveKey(Nota nota) {
+    final remote = nota.remoteId.trim();
+    if (remote.isNotEmpty) return remote;
+    return 'id:${nota.idNota ?? 0}';
+  }
+
+  static String _fakturArchiveKey(Faktur faktur) {
+    final remote = faktur.remoteId.trim();
+    if (remote.isNotEmpty) return remote;
+    return 'id:${faktur.idFaktur ?? 0}';
+  }
+
+  bool _isNotaArchiveHidden(Nota nota) =>
+      _hiddenArchivedNotaKeys.contains(_notaArchiveKey(nota));
+
+  bool _isFakturArchiveHidden(Faktur faktur) =>
+      _hiddenArchivedFakturKeys.contains(_fakturArchiveKey(faktur));
+
   int get activeNotaCount => _notas.where((n) => !n.isArchived).length;
   int get pendingArchiveNotaCount =>
       _notas.where((n) => n.isPendingArchive).length;
-  int get archivedNotaCount => _notas.where((n) => n.isArchived).length;
+  int get archivedNotaCount =>
+      _notas.where((n) => n.isArchived && !_isNotaArchiveHidden(n)).length;
+  int get hiddenArchivedNotaCount =>
+      _notas.where((n) => n.isArchived && _isNotaArchiveHidden(n)).length;
 
   int get activeFakturCount => _fakturs.where((f) => !f.isArchived).length;
   int get pendingArchiveFakturCount =>
       _fakturs.where((f) => f.isPendingArchive).length;
-  int get archivedFakturCount => _fakturs.where((f) => f.isArchived).length;
+  int get archivedFakturCount =>
+      _fakturs.where((f) => f.isArchived && !_isFakturArchiveHidden(f)).length;
+  int get hiddenArchivedFakturCount =>
+      _fakturs.where((f) => f.isArchived && _isFakturArchiveHidden(f)).length;
   int get totalPendingArchiveCount =>
       pendingArchiveNotaCount + pendingArchiveFakturCount;
 
@@ -614,7 +647,8 @@ class TransactionCrudViewModel extends ChangeNotifier {
       final matchesArchive = switch (_notaArchiveFilter) {
         TransactionArchiveFilter.aktif => !nota.isArchived,
         TransactionArchiveFilter.menungguPersetujuan => nota.isPendingArchive,
-        TransactionArchiveFilter.arsip => nota.isArchived,
+        TransactionArchiveFilter.arsip =>
+          nota.isArchived && !_isNotaArchiveHidden(nota),
       };
       if (!matchesArchive) return false;
       final matchesDate = switch (_notaDateFilter) {
@@ -652,7 +686,8 @@ class TransactionCrudViewModel extends ChangeNotifier {
       final matchesArchive = switch (_fakturArchiveFilter) {
         TransactionArchiveFilter.aktif => !faktur.isArchived,
         TransactionArchiveFilter.menungguPersetujuan => faktur.isPendingArchive,
-        TransactionArchiveFilter.arsip => faktur.isArchived,
+        TransactionArchiveFilter.arsip =>
+          faktur.isArchived && !_isFakturArchiveHidden(faktur),
       };
       if (!matchesArchive) return false;
       if (supplierFilter != null &&
@@ -784,6 +819,122 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _notifySafely();
   }
 
+  Future<void> _loadHiddenArchivePrefsIfNeeded() async {
+    if (_hiddenArchivePrefsLoaded) return;
+    _hiddenArchivePrefsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final notaIds = prefs.getStringList(hiddenArchivedNotaIdsKey);
+      if (notaIds != null) {
+        _hiddenArchivedNotaKeys
+          ..clear()
+          ..addAll(notaIds);
+      }
+      final fakturIds = prefs.getStringList(hiddenArchivedFakturIdsKey);
+      if (fakturIds != null) {
+        _hiddenArchivedFakturKeys
+          ..clear()
+          ..addAll(fakturIds);
+      }
+    } catch (_) {
+      // Aman berjalan di lingkungan unit test tanpa plugin SharedPreferences.
+    }
+  }
+
+  Future<void> _persistHiddenArchiveKeys() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        hiddenArchivedNotaIdsKey,
+        _hiddenArchivedNotaKeys.toList(growable: false),
+      );
+      await prefs.setStringList(
+        hiddenArchivedFakturIdsKey,
+        _hiddenArchivedFakturKeys.toList(growable: false),
+      );
+    } catch (_) {
+      // Abaikan bila SharedPreferences tidak tersedia di test unit.
+    }
+  }
+
+  /// Menyembunyikan seluruh Nota berstatus arsip dari tampilan daftar (khusus Owner)
+  /// tanpa menghapus satu pun data audit di SQLite maupun Firestore.
+  Future<bool> clearVisibleArchivedNotas() async {
+    if (!isOwner) {
+      _failValidation('Hanya Owner yang dapat membersihkan tampilan arsip.');
+      return false;
+    }
+    final targets = _notas
+        .where((n) => n.isArchived && !_isNotaArchiveHidden(n))
+        .toList(growable: false);
+    if (targets.isEmpty) return false;
+    for (final nota in targets) {
+      _hiddenArchivedNotaKeys.add(_notaArchiveKey(nota));
+    }
+    await _persistHiddenArchiveKeys();
+    if (_disposed) return true;
+    _errorMessage = null;
+    _successMessage =
+        '${targets.length} arsip nota disembunyikan. Data tetap aman untuk audit.';
+    _notifySafely();
+    return true;
+  }
+
+  /// Menampilkan kembali seluruh Nota arsip yang sebelumnya disembunyikan (khusus Owner).
+  Future<bool> restoreHiddenArchivedNotas() async {
+    if (!isOwner) {
+      _failValidation('Hanya Owner yang dapat menampilkan ulang arsip.');
+      return false;
+    }
+    if (_hiddenArchivedNotaKeys.isEmpty) return false;
+    _hiddenArchivedNotaKeys.clear();
+    await _persistHiddenArchiveKeys();
+    if (_disposed) return true;
+    _errorMessage = null;
+    _successMessage = 'Arsip nota tersembunyi ditampilkan kembali.';
+    _notifySafely();
+    return true;
+  }
+
+  /// Menyembunyikan seluruh Faktur berstatus arsip dari tampilan daftar (khusus Owner)
+  /// tanpa menghapus data audit di SQLite maupun Firestore.
+  Future<bool> clearVisibleArchivedFakturs() async {
+    if (!isOwner) {
+      _failValidation('Hanya Owner yang dapat membersihkan tampilan arsip.');
+      return false;
+    }
+    final targets = _fakturs
+        .where((f) => f.isArchived && !_isFakturArchiveHidden(f))
+        .toList(growable: false);
+    if (targets.isEmpty) return false;
+    for (final faktur in targets) {
+      _hiddenArchivedFakturKeys.add(_fakturArchiveKey(faktur));
+    }
+    await _persistHiddenArchiveKeys();
+    if (_disposed) return true;
+    _errorMessage = null;
+    _successMessage =
+        '${targets.length} arsip faktur disembunyikan. Data tetap aman untuk audit.';
+    _notifySafely();
+    return true;
+  }
+
+  /// Menampilkan kembali seluruh Faktur arsip yang sebelumnya disembunyikan (khusus Owner).
+  Future<bool> restoreHiddenArchivedFakturs() async {
+    if (!isOwner) {
+      _failValidation('Hanya Owner yang dapat menampilkan ulang arsip.');
+      return false;
+    }
+    if (_hiddenArchivedFakturKeys.isEmpty) return false;
+    _hiddenArchivedFakturKeys.clear();
+    await _persistHiddenArchiveKeys();
+    if (_disposed) return true;
+    _errorMessage = null;
+    _successMessage = 'Arsip faktur tersembunyi ditampilkan kembali.';
+    _notifySafely();
+    return true;
+  }
+
   Future<void> loadData({bool silent = false}) async {
     final epoch = ++_loadEpoch;
     if (!silent) {
@@ -799,6 +950,7 @@ class TransactionCrudViewModel extends ChangeNotifier {
         _dataSource.getAllFaktur(),
         _dataSource.getAllNota(),
         _dataSource.generateNextNoFaktur(date: _now()),
+        _loadHiddenArchivePrefsIfNeeded(),
       ]);
       if (_disposed || epoch != _loadEpoch) return;
 

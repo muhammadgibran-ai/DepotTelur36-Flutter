@@ -91,8 +91,7 @@ class RepositoryActivityLogDataSource implements ActivityLogDataSource {
       module: ActivityModule.laporan,
       action: ActivityAction.exportActivityLog,
       entityLabel: fileName,
-      description:
-          'Mengekspor $rowCount catatan Log Aktivitas ke format CSV ($fileName).',
+      description: '$rowCount baris · $fileName',
       actor: actor,
     );
   }
