@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
+import 'package:depot_telur_36/models/transaksi.dart';
 import 'package:depot_telur_36/screens/transaksi/detail_nota_screen.dart';
 import 'package:depot_telur_36/screens/transaksi/kasir_nota_screen.dart';
 import 'package:depot_telur_36/viewmodels/transaction_crud_view_model.dart';
@@ -57,6 +58,68 @@ class RiwayatNotaView extends StatefulWidget {
 class _RiwayatNotaViewState extends State<RiwayatNotaView> {
   final TextEditingController _searchController = TextEditingController();
   String? _dismissedMessage;
+  bool _isViewingHiddenArchive = false;
+  bool _isSelectingArchive = false;
+  final Set<String> _selectedArchiveKeys = <String>{};
+
+  String _selectionKeyFor(Nota nota) {
+    final remote = nota.remoteId.trim();
+    if (remote.isNotEmpty) return remote;
+    return 'id:${nota.idNota ?? 0}';
+  }
+
+  void _exitSelectionMode() {
+    if (!_isSelectingArchive && _selectedArchiveKeys.isEmpty) return;
+    setState(() {
+      _isSelectingArchive = false;
+      _selectedArchiveKeys.clear();
+    });
+  }
+
+  void _enterHiddenArchiveView() {
+    setState(() {
+      _isViewingHiddenArchive = true;
+      _isSelectingArchive = false;
+      _selectedArchiveKeys.clear();
+    });
+  }
+
+  void _exitHiddenArchiveView() {
+    if (!_isViewingHiddenArchive &&
+        !_isSelectingArchive &&
+        _selectedArchiveKeys.isEmpty) {
+      return;
+    }
+    setState(() {
+      _isViewingHiddenArchive = false;
+      _isSelectingArchive = false;
+      _selectedArchiveKeys.clear();
+    });
+  }
+
+  void _toggleSelectNota(Nota nota) {
+    final key = _selectionKeyFor(nota);
+    setState(() {
+      if (_selectedArchiveKeys.contains(key)) {
+        _selectedArchiveKeys.remove(key);
+      } else {
+        _selectedArchiveKeys.add(key);
+      }
+    });
+  }
+
+  void _toggleSelectAll(List<Nota> visibleNotas) {
+    final visibleKeys = visibleNotas.map(_selectionKeyFor).toSet();
+    final allSelected =
+        visibleKeys.isNotEmpty && visibleKeys.every(_selectedArchiveKeys.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedArchiveKeys.removeAll(visibleKeys);
+      } else {
+        _selectedArchiveKeys.addAll(visibleKeys);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -93,8 +156,7 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
     );
   }
 
-  Future<void> _openDetail(int index) async {
-    final nota = widget.viewModel.filteredNotas[index];
+  Future<void> _openDetail(Nota nota) async {
     final changed = await Navigator.of(context).push<bool>(
       buildAuthRoute<bool>(
         DetailNotaScreen(viewModel: widget.viewModel, nota: nota),
@@ -106,21 +168,47 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
     }
   }
 
-  Future<void> _confirmClearArchivedView() async {
+  Future<void> _restoreSelectedHiddenArchived(List<Nota> hiddenNotas) async {
+    final selectedNotas = hiddenNotas
+        .where((n) => _selectedArchiveKeys.contains(_selectionKeyFor(n)))
+        .toList(growable: false);
+    if (selectedNotas.isEmpty) return;
+
+    _dismissedMessage = null;
+    final ok = await widget.viewModel.restoreSelectedHiddenArchivedNotas(
+      selectedNotas,
+    );
+    if (ok && mounted) {
+      setState(() {
+        _isSelectingArchive = false;
+        _selectedArchiveKeys.clear();
+        if (widget.viewModel.hiddenArchivedNotaCount == 0) {
+          _isViewingHiddenArchive = false;
+        }
+      });
+    }
+  }
+
+  Future<void> _confirmClearSelectedArchived(List<Nota> visibleNotas) async {
+    final selectedNotas = visibleNotas
+        .where((n) => _selectedArchiveKeys.contains(_selectionKeyFor(n)))
+        .toList(growable: false);
+    if (selectedNotas.isEmpty) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
-          'Bersihkan tampilan arsip?',
+          'Bersihkan ${selectedNotas.length} arsip terpilih?',
           style: AppTypography.heading(
             fontSize: 16,
             fontWeight: FontWeight.w700,
           ),
         ),
         content: Text(
-          'Kartu arsip akan disembunyikan dari daftar ini. Data tetap tersimpan untuk audit dan bisa ditampilkan lagi kapan saja.',
+          'Kartu arsip terpilih akan disembunyikan dari daftar ini. Data tetap tersimpan untuk audit dan bisa ditampilkan lagi kapan saja.',
           style: AppTypography.body(
             fontSize: 13,
             color: AppColors.textSecondary,
@@ -151,7 +239,10 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
     );
     if (confirmed == true && mounted) {
       _dismissedMessage = null;
-      await widget.viewModel.clearVisibleArchivedNotas();
+      final ok = await widget.viewModel.hideArchivedNotas(selectedNotas);
+      if (ok && mounted) {
+        _exitSelectionMode();
+      }
     }
   }
 
@@ -161,7 +252,12 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
       listenable: widget.viewModel,
       builder: (context, _) {
         final vm = widget.viewModel;
-        final notas = vm.filteredNotas;
+        final isHiddenView =
+            vm.isOwner &&
+            vm.notaArchiveFilter == TransactionArchiveFilter.arsip &&
+            _isViewingHiddenArchive;
+        final notas =
+            isHiddenView ? vm.filteredHiddenArchivedNotas : vm.filteredNotas;
         final activeSuccess = vm.successMessage;
         final bannerMsg =
             (activeSuccess != null && activeSuccess != _dismissedMessage)
@@ -218,7 +314,10 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                         ),
                       ],
                       selectedValue: vm.notaArchiveFilter,
-                      onSelected: vm.setNotaArchiveFilter,
+                      onSelected: (filter) {
+                        _exitHiddenArchiveView();
+                        vm.setNotaArchiveFilter(filter);
+                      },
                     ),
                     const SizedBox(height: 6),
                     TransactionFilterChipBar<NotaHistoryDateFilter>(
@@ -240,46 +339,355 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                     if (vm.isOwner &&
                         vm.notaArchiveFilter ==
                             TransactionArchiveFilter.arsip &&
-                        vm.archivedNotaCount > 0) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AppColors.borderSubtle),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Data arsip tetap aman untuk audit',
-                                style: AppTypography.body(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ),
-                            TextButton.icon(
-                              key: const ValueKey('clear_archived_nota_btn'),
-                              onPressed: _confirmClearArchivedView,
-                              icon: const Icon(
-                                Icons.cleaning_services_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('Bersihkan'),
-                              style: TextButton.styleFrom(
-                                foregroundColor: AppColors.ink,
-                                minimumSize: const Size(48, 48),
+                        (isHiddenView || notas.isNotEmpty)) ...[
+                      Builder(
+                        builder: (context) {
+                          final visibleKeys =
+                              notas.map(_selectionKeyFor).toSet();
+                          final selectedCount = visibleKeys
+                              .where(_selectedArchiveKeys.contains)
+                              .length;
+                          final allSelected =
+                              visibleKeys.isNotEmpty &&
+                              selectedCount == visibleKeys.length;
+                          if (isHiddenView) {
+                            if (!_isSelectingArchive) {
+                              return Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: AppColors.borderSubtle,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: InkWell(
+                                        key: const ValueKey(
+                                          'back_to_visible_archived_nota_btn',
+                                        ),
+                                        onTap: _exitHiddenArchiveView,
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 10,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              const Icon(
+                                                Icons.arrow_back_rounded,
+                                                size: 18,
+                                                color: AppColors.ink,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: Text(
+                                                  'Arsip Tersembunyi (${vm.hiddenArchivedNotaCount})',
+                                                  maxLines: 2,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: AppTypography.heading(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (notas.isNotEmpty)
+                                      TextButton.icon(
+                                        key: const ValueKey(
+                                          'select_hidden_archived_nota_btn',
+                                        ),
+                                        onPressed: () {
+                                          setState(() {
+                                            _isSelectingArchive = true;
+                                            _selectedArchiveKeys.clear();
+                                          });
+                                        },
+                                        icon: const Icon(
+                                          Icons.visibility_outlined,
+                                          size: 17,
+                                        ),
+                                        label: const Text('Tampilkan'),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: AppColors.ink,
+                                          minimumSize: const Size(48, 48),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            }
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFFBEB),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B),
                                 ),
                               ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          selectedCount == 0
+                                              ? 'Pilih arsip untuk ditampilkan kembali'
+                                              : '$selectedCount arsip dipilih',
+                                          style: AppTypography.body(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        key: const ValueKey(
+                                          'select_all_hidden_archived_nota_btn',
+                                        ),
+                                        onPressed: () =>
+                                            _toggleSelectAll(notas),
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: AppColors.ink,
+                                          minimumSize: const Size(48, 48),
+                                        ),
+                                        child: Text(
+                                          allSelected
+                                              ? 'Batal Pilih'
+                                              : 'Pilih Semua',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: Wrap(
+                                      alignment: WrapAlignment.end,
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        TextButton(
+                                          key: const ValueKey(
+                                            'cancel_select_hidden_archived_nota_btn',
+                                          ),
+                                          onPressed: _exitSelectionMode,
+                                          style: TextButton.styleFrom(
+                                            foregroundColor:
+                                                AppColors.textSecondary,
+                                            minimumSize: const Size(48, 48),
+                                          ),
+                                          child: const Text('Batal'),
+                                        ),
+                                        FilledButton.icon(
+                                          key: const ValueKey(
+                                            'restore_selected_archived_nota_btn',
+                                          ),
+                                          onPressed: selectedCount == 0
+                                              ? null
+                                              : () =>
+                                                  _restoreSelectedHiddenArchived(
+                                                    notas,
+                                                  ),
+                                          icon: const Icon(
+                                            Icons.visibility_outlined,
+                                            size: 16,
+                                          ),
+                                          label: Text(
+                                            selectedCount == 0
+                                                ? 'Tampilkan'
+                                                : 'Tampilkan ($selectedCount)',
+                                          ),
+                                          style: FilledButton.styleFrom(
+                                            minimumSize: const Size(110, 48),
+                                            backgroundColor: AppColors.ink,
+                                            foregroundColor: AppColors.surface,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          if (!_isSelectingArchive) {
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: AppColors.borderSubtle,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Data arsip tetap aman untuk audit',
+                                      style: AppTypography.body(
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    key: const ValueKey(
+                                      'select_archived_nota_btn',
+                                    ),
+                                    onPressed: () {
+                                      setState(() {
+                                        _isSelectingArchive = true;
+                                        _selectedArchiveKeys.clear();
+                                      });
+                                    },
+                                    icon: const Icon(
+                                      Icons.cleaning_services_outlined,
+                                      size: 17,
+                                    ),
+                                    label: const Text('Bersihkan'),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.ink,
+                                      minimumSize: const Size(48, 48),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
                             ),
-                          ],
-                        ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFFBEB),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        selectedCount == 0
+                                            ? 'Pilih arsip yang ingin dibersihkan'
+                                            : '$selectedCount arsip dipilih',
+                                        style: AppTypography.body(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      key: const ValueKey(
+                                        'select_all_archived_nota_btn',
+                                      ),
+                                      onPressed: () => _toggleSelectAll(notas),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: AppColors.ink,
+                                        minimumSize: const Size(48, 48),
+                                      ),
+                                      child: Text(
+                                        allSelected
+                                            ? 'Batal Pilih'
+                                            : 'Pilih Semua',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: Wrap(
+                                    alignment: WrapAlignment.end,
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      TextButton(
+                                        key: const ValueKey(
+                                          'cancel_select_archived_nota_btn',
+                                        ),
+                                        onPressed: _exitSelectionMode,
+                                        style: TextButton.styleFrom(
+                                          foregroundColor:
+                                              AppColors.textSecondary,
+                                          minimumSize: const Size(48, 48),
+                                        ),
+                                        child: const Text('Batal'),
+                                      ),
+                                      FilledButton.icon(
+                                        key: const ValueKey(
+                                          'clear_archived_nota_btn',
+                                        ),
+                                        onPressed: selectedCount == 0
+                                            ? null
+                                            : () =>
+                                                _confirmClearSelectedArchived(
+                                                  notas,
+                                                ),
+                                        icon: const Icon(
+                                          Icons.cleaning_services_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          selectedCount == 0
+                                              ? 'Bersihkan'
+                                              : 'Bersihkan ($selectedCount)',
+                                        ),
+                                        style: FilledButton.styleFrom(
+                                          minimumSize: const Size(110, 48),
+                                          backgroundColor: AppColors.ink,
+                                          foregroundColor: AppColors.surface,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 10),
                     ],
@@ -302,23 +710,30 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                         ),
                         child: Column(
                           children: [
-                            const Icon(
-                              Icons.receipt_long_rounded,
+                            Icon(
+                              isHiddenView
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.receipt_long_rounded,
                               size: 34,
                               color: AppColors.textSecondary,
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              switch (vm.notaArchiveFilter) {
-                                TransactionArchiveFilter.aktif =>
-                                  'Belum ada nota aktif',
-                                TransactionArchiveFilter.menungguPersetujuan =>
-                                  'Tidak ada pengajuan arsip',
-                                TransactionArchiveFilter.arsip =>
-                                  vm.hiddenArchivedNotaCount > 0
-                                      ? 'Tampilan arsip bersih'
-                                      : 'Belum ada nota yang diarsipkan',
-                              },
+                              isHiddenView
+                                  ? (vm.hiddenArchivedNotaCount == 0
+                                      ? 'Tidak ada arsip tersembunyi'
+                                      : 'Arsip tersembunyi tidak cocok filter')
+                                  : switch (vm.notaArchiveFilter) {
+                                      TransactionArchiveFilter.aktif =>
+                                        'Belum ada nota aktif',
+                                      TransactionArchiveFilter
+                                          .menungguPersetujuan =>
+                                        'Tidak ada pengajuan arsip',
+                                      TransactionArchiveFilter.arsip =>
+                                        vm.hiddenArchivedNotaCount > 0
+                                            ? 'Tampilan arsip bersih'
+                                            : 'Belum ada nota yang diarsipkan',
+                                    },
                               style: AppTypography.heading(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -326,23 +741,48 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              switch (vm.notaArchiveFilter) {
-                                TransactionArchiveFilter.aktif =>
-                                  'Transaksi kasir yang tercatat akan tampil di sini.',
-                                TransactionArchiveFilter.menungguPersetujuan =>
-                                  'Pengajuan arsip dari petugas akan muncul di sini.',
-                                TransactionArchiveFilter.arsip =>
-                                  vm.hiddenArchivedNotaCount > 0
-                                      ? '${vm.hiddenArchivedNotaCount} arsip disembunyikan. Data tetap aman untuk audit.'
-                                      : 'Nota yang diarsipkan tersimpan di sini tanpa memengaruhi omzet.',
-                              },
+                              isHiddenView
+                                  ? (vm.hiddenArchivedNotaCount == 0
+                                      ? 'Semua arsip nota sudah tampil di daftar arsip.'
+                                      : 'Ubah kata kunci atau filter tanggal untuk melihat arsip tersembunyi.')
+                                  : switch (vm.notaArchiveFilter) {
+                                      TransactionArchiveFilter.aktif =>
+                                        'Transaksi kasir yang tercatat akan tampil di sini.',
+                                      TransactionArchiveFilter
+                                          .menungguPersetujuan =>
+                                        'Pengajuan arsip dari petugas akan muncul di sini.',
+                                      TransactionArchiveFilter.arsip =>
+                                        vm.hiddenArchivedNotaCount > 0
+                                            ? '${vm.hiddenArchivedNotaCount} arsip disembunyikan. Data tetap aman untuk audit.'
+                                            : 'Nota yang diarsipkan tersimpan di sini tanpa memengaruhi omzet.',
+                                    },
                               textAlign: TextAlign.center,
                               style: AppTypography.body(
                                 fontSize: 12.5,
                                 color: AppColors.textSecondary,
                               ),
                             ),
-                            if (vm.isOwner &&
+                            if (isHiddenView) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: _exitHiddenArchiveView,
+                                icon: const Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 17,
+                                ),
+                                label: const Text('Kembali ke Arsip'),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                  foregroundColor: AppColors.ink,
+                                  side: const BorderSide(
+                                    color: AppColors.borderSubtle,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
+                            ] else if (vm.isOwner &&
                                 vm.notaArchiveFilter ==
                                     TransactionArchiveFilter.arsip &&
                                 vm.hiddenArchivedNotaCount > 0) ...[
@@ -351,10 +791,7 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                                 key: const ValueKey(
                                   'restore_hidden_archived_nota_btn',
                                 ),
-                                onPressed: () {
-                                  _dismissedMessage = null;
-                                  vm.restoreHiddenArchivedNotas();
-                                },
+                                onPressed: _enterHiddenArchiveView,
                                 icon: const Icon(
                                   Icons.visibility_outlined,
                                   size: 17,
@@ -398,7 +835,17 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                               archiveHint =
                                   'Diarsipkan oleh ${nota.archivedBy ?? 'Owner'} · ${nota.archiveReason ?? '-'}';
                             }
-                            return TransactionHistoryCard(
+                            final isSelecting =
+                                _isSelectingArchive &&
+                                vm.isOwner &&
+                                vm.notaArchiveFilter ==
+                                    TransactionArchiveFilter.arsip;
+                            final isSelected =
+                                isSelecting &&
+                                _selectedArchiveKeys.contains(
+                                  _selectionKeyFor(nota),
+                                );
+                            final card = TransactionHistoryCard(
                               cardKey: ValueKey('nota_card_${nota.idNota}'),
                               title:
                                   'Nota #${nota.idNota ?? '-'} · $customer',
@@ -419,13 +866,32 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                               syncStatus: nota.syncStatus,
                               archiveStatus: nota.archiveStatus,
                               archiveHintText: archiveHint,
-                              onTap: () => _openDetail(i),
+                              onTap: isSelecting
+                                  ? () => _toggleSelectNota(nota)
+                                  : () => _openDetail(nota),
+                            );
+                            if (!isSelecting) return card;
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Checkbox(
+                                  key: ValueKey(
+                                    'select_nota_checkbox_${nota.idNota}',
+                                  ),
+                                  value: isSelected,
+                                  activeColor: AppColors.ink,
+                                  checkColor: AppColors.yolk,
+                                  onChanged: (_) => _toggleSelectNota(nota),
+                                ),
+                                Expanded(child: card),
+                              ],
                             );
                           },
                         ),
                         const SizedBox(height: 10),
                       ],
-                      if (vm.isOwner &&
+                      if (!isHiddenView &&
+                          vm.isOwner &&
                           vm.notaArchiveFilter ==
                               TransactionArchiveFilter.arsip &&
                           vm.hiddenArchivedNotaCount > 0)
@@ -434,10 +900,7 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                             key: const ValueKey(
                               'restore_hidden_archived_nota_btn',
                             ),
-                            onPressed: () {
-                              _dismissedMessage = null;
-                              vm.restoreHiddenArchivedNotas();
-                            },
+                            onPressed: _enterHiddenArchiveView,
                             icon: const Icon(
                               Icons.visibility_outlined,
                               size: 16,

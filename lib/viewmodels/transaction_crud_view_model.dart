@@ -636,6 +636,38 @@ class TransactionCrudViewModel extends ChangeNotifier {
   double get fakturGrandTotal =>
       fakturCartLines.fold(0.0, (sum, line) => sum + line.subtotal);
 
+  bool _matchesNotaQueryAndDate(
+    Nota nota, {
+    required String query,
+    required String todayIso,
+    required DateTime sevenDaysStart,
+  }) {
+    final matchesDate = switch (_notaDateFilter) {
+      NotaHistoryDateFilter.semua => true,
+      NotaHistoryDateFilter.hariIni => nota.tanggalNota == todayIso,
+      NotaHistoryDateFilter.tujuhHari => _isIsoDateOnOrAfter(
+          nota.tanggalNota,
+          sevenDaysStart,
+        ),
+    };
+    if (!matchesDate) return false;
+    if (query.isEmpty) return true;
+    final idStr = nota.idNota?.toString() ?? '';
+    final customerName = (nota.namaCustomer ?? '').toLowerCase();
+    final petugasName = (nota.namaPetugas ?? '').toLowerCase();
+    final reason = (nota.archiveReason ?? '').toLowerCase();
+    final itemsJoined = nota.details
+        .map((d) => (d.namaBarang ?? '').toLowerCase())
+        .join(' ');
+    return idStr.contains(query) ||
+        'nota #$idStr'.contains(query) ||
+        customerName.contains(query) ||
+        petugasName.contains(query) ||
+        reason.contains(query) ||
+        nota.tanggalNota.toLowerCase().contains(query) ||
+        itemsJoined.contains(query);
+  }
+
   List<Nota> get filteredNotas {
     final query = sanitizeSearchQuery(_notaHistoryQuery).toLowerCase();
     final today = _now();
@@ -651,31 +683,56 @@ class TransactionCrudViewModel extends ChangeNotifier {
           nota.isArchived && !_isNotaArchiveHidden(nota),
       };
       if (!matchesArchive) return false;
-      final matchesDate = switch (_notaDateFilter) {
-        NotaHistoryDateFilter.semua => true,
-        NotaHistoryDateFilter.hariIni => nota.tanggalNota == todayIso,
-        NotaHistoryDateFilter.tujuhHari => _isIsoDateOnOrAfter(
-            nota.tanggalNota,
-            sevenDaysStart,
-          ),
-      };
-      if (!matchesDate) return false;
-      if (query.isEmpty) return true;
-      final idStr = nota.idNota?.toString() ?? '';
-      final customerName = (nota.namaCustomer ?? '').toLowerCase();
-      final petugasName = (nota.namaPetugas ?? '').toLowerCase();
-      final reason = (nota.archiveReason ?? '').toLowerCase();
-      final itemsJoined = nota.details
-          .map((d) => (d.namaBarang ?? '').toLowerCase())
-          .join(' ');
-      return idStr.contains(query) ||
-          'nota #$idStr'.contains(query) ||
-          customerName.contains(query) ||
-          petugasName.contains(query) ||
-          reason.contains(query) ||
-          nota.tanggalNota.toLowerCase().contains(query) ||
-          itemsJoined.contains(query);
+      return _matchesNotaQueryAndDate(
+        nota,
+        query: query,
+        todayIso: todayIso,
+        sevenDaysStart: sevenDaysStart,
+      );
     }).toList(growable: false);
+  }
+
+  List<Nota> get filteredHiddenArchivedNotas {
+    final query = sanitizeSearchQuery(_notaHistoryQuery).toLowerCase();
+    final today = _now();
+    final todayIso = toIsoDateString(today);
+    final sevenDaysStart = DateTime(today.year, today.month, today.day)
+        .subtract(const Duration(days: 6));
+
+    return _notas.where((nota) {
+      if (!nota.isArchived || !_isNotaArchiveHidden(nota)) return false;
+      return _matchesNotaQueryAndDate(
+        nota,
+        query: query,
+        todayIso: todayIso,
+        sevenDaysStart: sevenDaysStart,
+      );
+    }).toList(growable: false);
+  }
+
+  bool _matchesFakturQueryAndSupplier(
+    Faktur faktur, {
+    required String query,
+    required String? supplierFilter,
+  }) {
+    if (supplierFilter != null &&
+        supplierFilter.isNotEmpty &&
+        faktur.supplierRemoteId != supplierFilter) {
+      return false;
+    }
+    if (query.isEmpty) return true;
+    final supplierName = (faktur.namaSupplier ?? '').toLowerCase();
+    final petugasName = (faktur.namaPetugas ?? '').toLowerCase();
+    final reason = (faktur.archiveReason ?? '').toLowerCase();
+    final itemsJoined = faktur.details
+        .map((d) => (d.namaBarang ?? '').toLowerCase())
+        .join(' ');
+    return faktur.noFaktur.toLowerCase().contains(query) ||
+        supplierName.contains(query) ||
+        petugasName.contains(query) ||
+        reason.contains(query) ||
+        faktur.tanggalFaktur.toLowerCase().contains(query) ||
+        itemsJoined.contains(query);
   }
 
   List<Faktur> get filteredFakturs {
@@ -690,24 +747,25 @@ class TransactionCrudViewModel extends ChangeNotifier {
           faktur.isArchived && !_isFakturArchiveHidden(faktur),
       };
       if (!matchesArchive) return false;
-      if (supplierFilter != null &&
-          supplierFilter.isNotEmpty &&
-          faktur.supplierRemoteId != supplierFilter) {
-        return false;
-      }
-      if (query.isEmpty) return true;
-      final supplierName = (faktur.namaSupplier ?? '').toLowerCase();
-      final petugasName = (faktur.namaPetugas ?? '').toLowerCase();
-      final reason = (faktur.archiveReason ?? '').toLowerCase();
-      final itemsJoined = faktur.details
-          .map((d) => (d.namaBarang ?? '').toLowerCase())
-          .join(' ');
-      return faktur.noFaktur.toLowerCase().contains(query) ||
-          supplierName.contains(query) ||
-          petugasName.contains(query) ||
-          reason.contains(query) ||
-          faktur.tanggalFaktur.toLowerCase().contains(query) ||
-          itemsJoined.contains(query);
+      return _matchesFakturQueryAndSupplier(
+        faktur,
+        query: query,
+        supplierFilter: supplierFilter,
+      );
+    }).toList(growable: false);
+  }
+
+  List<Faktur> get filteredHiddenArchivedFakturs {
+    final query = sanitizeSearchQuery(_fakturHistoryQuery).toLowerCase();
+    final supplierFilter = _fakturSupplierFilterRemoteId;
+
+    return _fakturs.where((faktur) {
+      if (!faktur.isArchived || !_isFakturArchiveHidden(faktur)) return false;
+      return _matchesFakturQueryAndSupplier(
+        faktur,
+        query: query,
+        supplierFilter: supplierFilter,
+      );
     }).toList(growable: false);
   }
 
@@ -857,14 +915,14 @@ class TransactionCrudViewModel extends ChangeNotifier {
     }
   }
 
-  /// Menyembunyikan seluruh Nota berstatus arsip dari tampilan daftar (khusus Owner)
-  /// tanpa menghapus satu pun data audit di SQLite maupun Firestore.
-  Future<bool> clearVisibleArchivedNotas() async {
+  /// Menyembunyikan Nota arsip tertentu yang dipilih Owner dari tampilan daftar
+  /// tanpa menghapus data audit di SQLite maupun Firestore.
+  Future<bool> hideArchivedNotas(Iterable<Nota> selectedNotas) async {
     if (!isOwner) {
       _failValidation('Hanya Owner yang dapat membersihkan tampilan arsip.');
       return false;
     }
-    final targets = _notas
+    final targets = selectedNotas
         .where((n) => n.isArchived && !_isNotaArchiveHidden(n))
         .toList(growable: false);
     if (targets.isEmpty) return false;
@@ -876,6 +934,38 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _errorMessage = null;
     _successMessage =
         '${targets.length} arsip nota disembunyikan. Data tetap aman untuk audit.';
+    _notifySafely();
+    return true;
+  }
+
+  /// Menyembunyikan seluruh Nota berstatus arsip dari tampilan daftar (khusus Owner)
+  /// tanpa menghapus satu pun data audit di SQLite maupun Firestore.
+  Future<bool> clearVisibleArchivedNotas() {
+    return hideArchivedNotas(
+      _notas.where((n) => n.isArchived && !_isNotaArchiveHidden(n)),
+    );
+  }
+
+  /// Menampilkan kembali Nota arsip tersembunyi tertentu yang dipilih Owner.
+  Future<bool> restoreSelectedHiddenArchivedNotas(
+    Iterable<Nota> selectedNotas,
+  ) async {
+    if (!isOwner) {
+      _failValidation('Hanya Owner yang dapat menampilkan ulang arsip.');
+      return false;
+    }
+    final targets = selectedNotas
+        .where((n) => n.isArchived && _isNotaArchiveHidden(n))
+        .toList(growable: false);
+    if (targets.isEmpty) return false;
+    for (final nota in targets) {
+      _hiddenArchivedNotaKeys.remove(_notaArchiveKey(nota));
+    }
+    await _persistHiddenArchiveKeys();
+    if (_disposed) return true;
+    _errorMessage = null;
+    _successMessage =
+        '${targets.length} arsip nota ditampilkan kembali ke daftar arsip.';
     _notifySafely();
     return true;
   }
@@ -896,14 +986,14 @@ class TransactionCrudViewModel extends ChangeNotifier {
     return true;
   }
 
-  /// Menyembunyikan seluruh Faktur berstatus arsip dari tampilan daftar (khusus Owner)
+  /// Menyembunyikan Faktur arsip tertentu yang dipilih Owner dari tampilan daftar
   /// tanpa menghapus data audit di SQLite maupun Firestore.
-  Future<bool> clearVisibleArchivedFakturs() async {
+  Future<bool> hideArchivedFakturs(Iterable<Faktur> selectedFakturs) async {
     if (!isOwner) {
       _failValidation('Hanya Owner yang dapat membersihkan tampilan arsip.');
       return false;
     }
-    final targets = _fakturs
+    final targets = selectedFakturs
         .where((f) => f.isArchived && !_isFakturArchiveHidden(f))
         .toList(growable: false);
     if (targets.isEmpty) return false;
@@ -915,6 +1005,38 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _errorMessage = null;
     _successMessage =
         '${targets.length} arsip faktur disembunyikan. Data tetap aman untuk audit.';
+    _notifySafely();
+    return true;
+  }
+
+  /// Menyembunyikan seluruh Faktur berstatus arsip dari tampilan daftar (khusus Owner)
+  /// tanpa menghapus data audit di SQLite maupun Firestore.
+  Future<bool> clearVisibleArchivedFakturs() {
+    return hideArchivedFakturs(
+      _fakturs.where((f) => f.isArchived && !_isFakturArchiveHidden(f)),
+    );
+  }
+
+  /// Menampilkan kembali Faktur arsip tersembunyi tertentu yang dipilih Owner.
+  Future<bool> restoreSelectedHiddenArchivedFakturs(
+    Iterable<Faktur> selectedFakturs,
+  ) async {
+    if (!isOwner) {
+      _failValidation('Hanya Owner yang dapat menampilkan ulang arsip.');
+      return false;
+    }
+    final targets = selectedFakturs
+        .where((f) => f.isArchived && _isFakturArchiveHidden(f))
+        .toList(growable: false);
+    if (targets.isEmpty) return false;
+    for (final faktur in targets) {
+      _hiddenArchivedFakturKeys.remove(_fakturArchiveKey(faktur));
+    }
+    await _persistHiddenArchiveKeys();
+    if (_disposed) return true;
+    _errorMessage = null;
+    _successMessage =
+        '${targets.length} arsip faktur ditampilkan kembali ke daftar arsip.';
     _notifySafely();
     return true;
   }
