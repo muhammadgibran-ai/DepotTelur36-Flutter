@@ -2,9 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
+import 'package:depot_telur_36/models/activity_log.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/dashboard_models.dart';
 import 'package:depot_telur_36/models/sync_status.dart';
+import 'package:depot_telur_36/models/transaksi.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
 import 'package:depot_telur_36/widgets/barang_thumbnail.dart';
 import 'package:depot_telur_36/widgets/master_crud_widgets.dart';
@@ -1188,6 +1190,8 @@ class TransactionHistoryCard extends StatelessWidget {
     required this.totalAmount,
     required this.syncStatus,
     required this.onTap,
+    this.archiveStatus = TransactionArchiveStatus.active,
+    this.archiveHintText,
   });
 
   final Key? cardKey;
@@ -1197,10 +1201,20 @@ class TransactionHistoryCard extends StatelessWidget {
   final double totalAmount;
   final SyncStatus syncStatus;
   final VoidCallback onTap;
+  final TransactionArchiveStatus archiveStatus;
+  final String? archiveHintText;
 
   @override
   Widget build(BuildContext context) {
     final isPending = syncStatus == SyncStatus.pending;
+    final isArchived = archiveStatus == TransactionArchiveStatus.archived;
+    final isPendingApproval =
+        archiveStatus == TransactionArchiveStatus.pendingApproval;
+
+    final borderColor = isPendingApproval
+        ? const Color(0xFFF59E0B)
+        : (isArchived ? AppColors.borderSubtle : AppColors.borderSubtle);
+    final cardSurface = isArchived ? AppColors.surfaceWarm : AppColors.surface;
 
     return Semantics(
       button: true,
@@ -1208,7 +1222,7 @@ class TransactionHistoryCard extends StatelessWidget {
       child: TactilePressScale(
         pressedScale: 0.985,
         child: Material(
-          color: AppColors.surface,
+          color: cardSurface,
           borderRadius: BorderRadius.circular(18),
           child: InkWell(
             key: cardKey,
@@ -1221,7 +1235,10 @@ class TransactionHistoryCard extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppColors.borderSubtle),
+                border: Border.all(
+                  color: borderColor,
+                  width: isPendingApproval ? 1.4 : 1,
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1237,33 +1254,76 @@ class TransactionHistoryCard extends StatelessWidget {
                           style: AppTypography.heading(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
+                            color: isArchived
+                                ? AppColors.textSecondary
+                                : AppColors.textPrimary,
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isPending
-                              ? AppColors.yolkSoft
-                              : AppColors.successBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          isPending ? 'Pending Sync' : 'Tersinkron',
-                          style: AppTypography.body(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
+                      if (isArchived)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.inputBg,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Text(
+                            'Diarsipkan',
+                            style: AppTypography.body(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        )
+                      else if (isPendingApproval)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: const Color(0xFFF59E0B)),
+                          ),
+                          child: Text(
+                            'Menunggu ACC',
+                            style: AppTypography.body(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF92400E),
+                            ),
+                          ),
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
                             color: isPending
-                                ? AppColors.ink
-                                : AppColors.success,
+                                ? AppColors.yolkSoft
+                                : AppColors.successBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            isPending ? 'Pending Sync' : 'Tersinkron',
+                            style: AppTypography.body(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: isPending
+                                  ? AppColors.ink
+                                  : AppColors.success,
+                            ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -1277,6 +1337,35 @@ class TransactionHistoryCard extends StatelessWidget {
                       color: AppColors.textSecondary,
                     ),
                   ),
+                  if (archiveHintText != null &&
+                      archiveHintText!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isPendingApproval
+                            ? const Color(0xFFFFFBEB)
+                            : AppColors.inputBg,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        archiveHintText!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.body(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: isPendingApproval
+                              ? const Color(0xFF92400E)
+                              : AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -1292,7 +1381,9 @@ class TransactionHistoryCard extends StatelessWidget {
                               style: AppTypography.body(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
+                                color: isArchived
+                                    ? AppColors.textSecondary
+                                    : AppColors.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -1301,7 +1392,13 @@ class TransactionHistoryCard extends StatelessWidget {
                               style: AppTypography.heading(
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w800,
-                                color: AppColors.ink,
+                                color: isArchived
+                                    ? AppColors.textSecondary
+                                    : AppColors.ink,
+                              ).copyWith(
+                                decoration: isArchived
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
                               ),
                             ),
                           ],
@@ -1311,14 +1408,18 @@ class TransactionHistoryCard extends StatelessWidget {
                       Container(
                         width: 40,
                         height: 40,
-                        decoration: const BoxDecoration(
-                          color: AppColors.yolkSoft,
+                        decoration: BoxDecoration(
+                          color: isArchived
+                              ? AppColors.inputBg
+                              : AppColors.yolkSoft,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.arrow_forward_rounded,
                           size: 19,
-                          color: AppColors.ink,
+                          color: isArchived
+                              ? AppColors.textSecondary
+                              : AppColors.ink,
                         ),
                       ),
                     ],
@@ -1328,6 +1429,615 @@ class TransactionHistoryCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Panel kendali & riwayat Segregation of Duties (SoD) pengarsipan Nota/Faktur.
+class TransactionArchiveAuditPanel extends StatefulWidget {
+  const TransactionArchiveAuditPanel({
+    super.key,
+    required this.docLabel,
+    required this.stockImpactDescription,
+    required this.archiveStatus,
+    required this.isOwner,
+    required this.isSubmitting,
+    this.archiveRequestedBy,
+    this.archiveRequestedAt,
+    this.archiveReason,
+    this.archivedBy,
+    this.archivedAt,
+    this.archiveDecisionNote,
+    this.archiveRejectedBy,
+    this.archiveRejectedAt,
+    required this.onRequestArchive,
+    required this.onDirectArchive,
+    required this.onApproveArchive,
+    required this.onRejectArchive,
+  });
+
+  final String docLabel;
+  final String stockImpactDescription;
+  final TransactionArchiveStatus archiveStatus;
+  final bool isOwner;
+  final bool isSubmitting;
+  final String? archiveRequestedBy;
+  final DateTime? archiveRequestedAt;
+  final String? archiveReason;
+  final String? archivedBy;
+  final DateTime? archivedAt;
+  final String? archiveDecisionNote;
+  final String? archiveRejectedBy;
+  final DateTime? archiveRejectedAt;
+  final Future<void> Function(String reason) onRequestArchive;
+  final Future<void> Function(String reason) onDirectArchive;
+  final Future<void> Function(String? decisionNote) onApproveArchive;
+  final Future<void> Function(String? decisionNote) onRejectArchive;
+
+  @override
+  State<TransactionArchiveAuditPanel> createState() =>
+      _TransactionArchiveAuditPanelState();
+}
+
+enum _ArchiveComposerMode { none, request, direct, approve, reject }
+
+class _TransactionArchiveAuditPanelState
+    extends State<TransactionArchiveAuditPanel> {
+  final TextEditingController _inputController = TextEditingController();
+  _ArchiveComposerMode _mode = _ArchiveComposerMode.none;
+  String? _localError;
+
+  @override
+  void dispose() {
+    _inputController.dispose();
+    super.dispose();
+  }
+
+  void _openMode(_ArchiveComposerMode nextMode) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _mode = _mode == nextMode ? _ArchiveComposerMode.none : nextMode;
+      _localError = null;
+      _inputController.clear();
+    });
+  }
+
+  Future<void> _submitComposer() async {
+    final text = _inputController.text.trim();
+    if ((_mode == _ArchiveComposerMode.request ||
+            _mode == _ArchiveComposerMode.direct) &&
+        text.length < 5) {
+      setState(() {
+        _localError = 'Alasan pengarsipan wajib diisi minimal 5 karakter.';
+      });
+      return;
+    }
+    setState(() => _localError = null);
+
+    switch (_mode) {
+      case _ArchiveComposerMode.request:
+        await widget.onRequestArchive(text);
+        break;
+      case _ArchiveComposerMode.direct:
+        await widget.onDirectArchive(text);
+        break;
+      case _ArchiveComposerMode.approve:
+        await widget.onApproveArchive(text.isEmpty ? null : text);
+        break;
+      case _ArchiveComposerMode.reject:
+        await widget.onRejectArchive(text.isEmpty ? null : text);
+        break;
+      case _ArchiveComposerMode.none:
+        return;
+    }
+    if (mounted) {
+      setState(() {
+        _mode = _ArchiveComposerMode.none;
+        _inputController.clear();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = widget.archiveStatus;
+
+    if (status == TransactionArchiveStatus.archived) {
+      return Container(
+        key: const ValueKey('archived_permanent_banner'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceWarm,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.archive_rounded,
+                  size: 18,
+                  color: AppColors.ink,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Diarsipkan Permanen (Satu Arah)',
+                    style: AppTypography.heading(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if ((widget.archiveRequestedBy ?? '').trim().isNotEmpty)
+              _AuditMetaRow(
+                label: 'Pengaju',
+                value: widget.archiveRequestedBy!.trim(),
+              ),
+            if ((widget.archivedBy ?? '').trim().isNotEmpty)
+              _AuditMetaRow(
+                label: 'Disetujui / Diarsipkan',
+                value: widget.archivedBy!.trim(),
+              ),
+            if (widget.archivedAt != null)
+              _AuditMetaRow(
+                label: 'Waktu Arsip',
+                value: formatHariTanggalJam(widget.archivedAt!),
+              ),
+            if ((widget.archiveReason ?? '').trim().isNotEmpty)
+              _AuditMetaRow(
+                label: 'Alasan',
+                value: widget.archiveReason!.trim(),
+              ),
+            if ((widget.archiveDecisionNote ?? '').trim().isNotEmpty)
+              _AuditMetaRow(
+                label: 'Catatan Owner',
+                value: widget.archiveDecisionNote!.trim(),
+              ),
+            const SizedBox(height: 6),
+            Text(
+              'Dokumen ini tidak dapat dipulihkan dan telah dikeluarkan dari perhitungan stok aktif, rekap omzet, serta pemantauan restok.',
+              style: AppTypography.body(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (status == TransactionArchiveStatus.pendingApproval) {
+      return Container(
+        key: const ValueKey('pending_archive_approval_panel'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFF59E0B)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.hourglass_top_rounded,
+                  size: 18,
+                  color: Color(0xFFB45309),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Menunggu Persetujuan Owner',
+                    style: AppTypography.heading(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if ((widget.archiveRequestedBy ?? '').trim().isNotEmpty)
+              _AuditMetaRow(
+                label: 'Diajukan oleh',
+                value: widget.archiveRequestedBy!.trim(),
+              ),
+            if (widget.archiveRequestedAt != null)
+              _AuditMetaRow(
+                label: 'Waktu Pengajuan',
+                value: formatHariTanggalJam(widget.archiveRequestedAt!),
+              ),
+            if ((widget.archiveReason ?? '').trim().isNotEmpty)
+              _AuditMetaRow(
+                label: 'Alasan Pengajuan',
+                value: widget.archiveReason!.trim(),
+              ),
+            const SizedBox(height: 6),
+            Text(
+              'Transaksi masih aktif. Stok dan laporan inti tidak berubah sampai Owner memberikan keputusan.',
+              style: AppTypography.body(
+                fontSize: 11.5,
+                color: const Color(0xFF92400E),
+                height: 1.4,
+              ),
+            ),
+            if (widget.isOwner) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      key: const ValueKey('reject_archive_toggle_btn'),
+                      onPressed: widget.isSubmitting
+                          ? null
+                          : () => _openMode(_ArchiveComposerMode.reject),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        foregroundColor: AppColors.danger,
+                        side: const BorderSide(
+                          color: MasterUiColors.dangerBorder,
+                        ),
+                        backgroundColor: AppColors.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text('Tolak'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      key: const ValueKey('approve_archive_toggle_btn'),
+                      onPressed: widget.isSubmitting
+                          ? null
+                          : () => _openMode(_ArchiveComposerMode.approve),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        backgroundColor: AppColors.ink,
+                        foregroundColor: AppColors.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text('Setujui Arsip'),
+                    ),
+                  ),
+                ],
+              ),
+              if (_mode == _ArchiveComposerMode.approve ||
+                  _mode == _ArchiveComposerMode.reject)
+                _buildComposerBox(),
+            ] else ...[
+              const SizedBox(height: 8),
+              Text(
+                'Menunggu peninjauan dari Owner sesuai prinsip pemisahan tugas (Segregation of Duties).',
+                style: AppTypography.body(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // Status: ACTIVE
+    return Container(
+      key: const ValueKey('active_archive_controls_panel'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.archiveRejectedAt != null) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceWarm,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.borderSubtle),
+              ),
+              child: Text(
+                'Pengajuan arsip sebelumnya ditolak oleh ${widget.archiveRejectedBy ?? 'Owner'} '
+                'pada ${formatHariTanggalJam(widget.archiveRejectedAt!)}'
+                '${(widget.archiveDecisionNote ?? '').trim().isNotEmpty ? ' · ${widget.archiveDecisionNote!.trim()}' : ''}.',
+                style: AppTypography.body(
+                  fontSize: 11.5,
+                  color: AppColors.textSecondary,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+          Text(
+            'Tindakan Pengarsipan (Pengganti Hapus)',
+            style: AppTypography.heading(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            widget.isOwner
+                ? 'Owner dapat mengarsipkan langsung (permanen satu arah) atau mengajukan arsip untuk ditinjau. ${widget.stockImpactDescription}'
+                : 'Petugas dapat mengajukan pengarsipan dengan alasan jelas. Stok dan laporan baru disesuaikan setelah Owner menyetujui.',
+            style: AppTypography.body(
+              fontSize: 12,
+              color: AppColors.textSecondary,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (widget.isOwner)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const ValueKey('request_archive_toggle_btn'),
+                    onPressed: widget.isSubmitting
+                        ? null
+                        : () => _openMode(_ArchiveComposerMode.request),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      foregroundColor: AppColors.ink,
+                      side: const BorderSide(color: AppColors.borderSubtle),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Ajukan Arsip'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const ValueKey('direct_archive_toggle_btn'),
+                    onPressed: widget.isSubmitting
+                        ? null
+                        : () => _openMode(_ArchiveComposerMode.direct),
+                    icon: const Icon(Icons.archive_outlined, size: 18),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Arsipkan Langsung'),
+                    ),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      backgroundColor: AppColors.ink,
+                      foregroundColor: AppColors.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey('request_archive_toggle_btn'),
+                onPressed: widget.isSubmitting
+                    ? null
+                    : () => _openMode(_ArchiveComposerMode.request),
+                icon: const Icon(Icons.outbox_rounded, size: 18),
+                label: Text('Ajukan Pengarsipan ${widget.docLabel}'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  backgroundColor: AppColors.ink,
+                  foregroundColor: AppColors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+          if (_mode == _ArchiveComposerMode.request ||
+              _mode == _ArchiveComposerMode.direct)
+            _buildComposerBox(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildComposerBox() {
+    final isDangerConfirm = _mode == _ArchiveComposerMode.direct ||
+        _mode == _ArchiveComposerMode.approve;
+    final title = switch (_mode) {
+      _ArchiveComposerMode.request =>
+        'Alasan Pengajuan Arsip ${widget.docLabel} (Wajib)',
+      _ArchiveComposerMode.direct =>
+        'Konfirmasi Arsip Langsung Permanen (Wajib Alasan)',
+      _ArchiveComposerMode.approve =>
+        'Setujui Pengarsipan Permanen (Catatan Opsional)',
+      _ArchiveComposerMode.reject =>
+        'Tolak Pengajuan Arsip (Catatan Opsional)',
+      _ArchiveComposerMode.none => '',
+    };
+    final hint = switch (_mode) {
+      _ArchiveComposerMode.request =>
+        'cth: Salah pilih pelanggan saat input kasir',
+      _ArchiveComposerMode.direct =>
+        'cth: Transaksi ganda yang perlu dibatalkan audit',
+      _ArchiveComposerMode.approve =>
+        'cth: Sudah dicek fisik dan disetujui untuk arsip',
+      _ArchiveComposerMode.reject =>
+        'cth: Nota sudah sesuai fisik barang keluar',
+      _ArchiveComposerMode.none => '',
+    };
+    final confirmLabel = switch (_mode) {
+      _ArchiveComposerMode.request => 'Kirim Pengajuan',
+      _ArchiveComposerMode.direct => 'Ya, Arsipkan Permanen',
+      _ArchiveComposerMode.approve => 'Ya, Setujui & Arsipkan',
+      _ArchiveComposerMode.reject => 'Ya, Tolak Pengajuan',
+      _ArchiveComposerMode.none => '',
+    };
+
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDangerConfirm
+            ? const Color(0xFFFFF7ED)
+            : AppColors.surfaceWarm,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDangerConfirm
+              ? const Color(0xFFF59E0B)
+              : AppColors.borderSubtle,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: AppTypography.body(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          if (isDangerConfirm) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Perhatian: pengarsipan bersifat permanen satu arah dan tidak dapat dibatalkan. ${widget.stockImpactDescription}',
+              style: AppTypography.body(
+                fontSize: 11.5,
+                color: const Color(0xFF92400E),
+                height: 1.35,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('archive_reason_input'),
+            controller: _inputController,
+            maxLines: 2,
+            maxLength: 200,
+            onChanged: (_) {
+              if (_localError != null) {
+                setState(() => _localError = null);
+              }
+            },
+            decoration: InputDecoration(
+              hintText: hint,
+              errorText: _localError,
+              filled: true,
+              fillColor: AppColors.surface,
+              contentPadding: const EdgeInsets.all(12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: AppColors.borderSubtle),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TextButton(
+                  onPressed: widget.isSubmitting
+                      ? null
+                      : () => setState(() {
+                            _mode = _ArchiveComposerMode.none;
+                            _localError = null;
+                          }),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  child: const Text('Batal'),
+                ),
+                FilledButton(
+                  key: const ValueKey('confirm_archive_action_btn'),
+                  onPressed: widget.isSubmitting ? null : _submitComposer,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(120, 48),
+                    backgroundColor: _mode == _ArchiveComposerMode.reject
+                        ? AppColors.danger
+                        : AppColors.ink,
+                    foregroundColor: AppColors.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: Text(
+                    widget.isSubmitting ? 'Memproses...' : confirmLabel,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AuditMetaRow extends StatelessWidget {
+  const _AuditMetaRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 112,
+            child: Text(
+              label,
+              style: AppTypography.body(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              value,
+              style: AppTypography.body(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

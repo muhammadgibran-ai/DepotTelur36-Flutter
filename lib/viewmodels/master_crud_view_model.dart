@@ -138,9 +138,13 @@ abstract class MasterCrudDataSource {
     String pin = '1234',
     String email = '',
     String accountId = '',
+    String? password,
+    bool provisionCloudAccount = false,
     String? activeUserRemoteId,
     bool requireEmail = false,
   });
+
+  Future<String> sendStaffPasswordReset(String email);
 
   Future<void> deletePetugas(Petugas target, {String? currentUserRemoteId});
 }
@@ -248,6 +252,8 @@ class RepositoryMasterCrudDataSource implements MasterCrudDataSource {
     String pin = '1234',
     String email = '',
     String accountId = '',
+    String? password,
+    bool provisionCloudAccount = false,
     String? activeUserRemoteId,
     bool requireEmail = false,
   }) {
@@ -259,9 +265,16 @@ class RepositoryMasterCrudDataSource implements MasterCrudDataSource {
       pin: pin,
       email: email,
       accountId: accountId,
+      password: password,
+      provisionCloudAccount: provisionCloudAccount,
       activeUserRemoteId: activeUserRemoteId,
       requireEmail: requireEmail,
     );
+  }
+
+  @override
+  Future<String> sendStaffPasswordReset(String email) {
+    return _repository.sendStaffPasswordReset(email);
   }
 
   @override
@@ -352,9 +365,14 @@ class ReadOnlyDashboardBridgeDataSource implements MasterCrudDataSource {
     String pin = '1234',
     String email = '',
     String accountId = '',
+    String? password,
+    bool provisionCloudAccount = false,
     String? activeUserRemoteId,
     bool requireEmail = false,
   }) async => _readOnlyError();
+
+  @override
+  Future<String> sendStaffPasswordReset(String email) async => _readOnlyError();
 
   @override
   Future<void> deletePetugas(
@@ -702,6 +720,8 @@ class MasterCrudViewModel extends ChangeNotifier {
     String pin = '1234',
     String email = '',
     String accountId = '',
+    String? password,
+    bool provisionCloudAccount = false,
     bool requireEmail = false,
   }) {
     if (!isOwner) {
@@ -720,10 +740,40 @@ class MasterCrudViewModel extends ChangeNotifier {
         pin: pin,
         email: email,
         accountId: accountId,
+        password: password,
+        provisionCloudAccount: provisionCloudAccount,
         activeUserRemoteId: _session.petugasRemoteId,
         requireEmail: requireEmail,
       ),
     );
+  }
+
+  Future<String?> sendStaffPasswordReset(String email) async {
+    if (!isOwner) {
+      _accessDeniedMessage =
+          'Akses ditolak: hanya Owner yang dapat mengirim reset password petugas.';
+      _errorMessage = _accessDeniedMessage;
+      _notify();
+      return null;
+    }
+    if (_disposed || _isSaving) return null;
+    _isSaving = true;
+    _errorMessage = null;
+    _notify();
+    try {
+      return await _dataSource.sendStaffPasswordReset(email);
+    } on MasterDataValidationException catch (e) {
+      _errorMessage = e.message;
+      return null;
+    } catch (_) {
+      _errorMessage = 'Gagal mengirim tautan reset password petugas.';
+      return null;
+    } finally {
+      if (!_disposed) {
+        _isSaving = false;
+        _notify();
+      }
+    }
   }
 
   Future<bool> deletePetugas(Petugas target) {

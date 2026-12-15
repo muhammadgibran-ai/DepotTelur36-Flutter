@@ -10,7 +10,7 @@ enum AuthStatus {
   authenticated,
 }
 
-/// ViewModel MVVM untuk alur Autentikasi (Splash, Sign In, Sign Up, Google, Reset Password).
+/// ViewModel MVVM untuk alur Autentikasi Internal (Splash, Sign In, Google Terdaftar, Reset Password).
 class AuthViewModel extends ChangeNotifier {
   AuthViewModel({AuthRepository? repository})
       : _repository = repository ?? AuthRepository();
@@ -114,46 +114,6 @@ class AuthViewModel extends ChangeNotifier {
     } catch (_) {
       if (opGen != _authGeneration) return false;
       _errorMessage = 'Terjadi kendala saat masuk. Silakan coba lagi.';
-      _errorPulse++;
-      return false;
-    } finally {
-      _isSubmitting = false;
-      _safeNotify();
-    }
-  }
-
-  Future<bool> signUp({
-    required String fullName,
-    required String email,
-    required String password,
-    required String confirmPassword,
-  }) async {
-    if (isAnyBusy) return false;
-    final opGen = _authGeneration;
-    _isSubmitting = true;
-    _errorMessage = null;
-    _infoMessage = null;
-    _safeNotify();
-
-    try {
-      final session = await _repository.signUpWithEmail(
-        fullName: fullName,
-        email: email,
-        password: password,
-        confirmPassword: confirmPassword,
-      );
-      if (opGen != _authGeneration) return false;
-      _session = session;
-      _status = AuthStatus.authenticated;
-      return true;
-    } on AuthGatewayException catch (e) {
-      if (opGen != _authGeneration) return false;
-      _errorMessage = e.message;
-      _errorPulse++;
-      return false;
-    } catch (_) {
-      if (opGen != _authGeneration) return false;
-      _errorMessage = 'Pendaftaran gagal diproses. Silakan coba lagi.';
       _errorPulse++;
       return false;
     } finally {

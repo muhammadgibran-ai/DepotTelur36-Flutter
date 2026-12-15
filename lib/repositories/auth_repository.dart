@@ -1,8 +1,10 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:depot_telur_36/core/database/database_helper.dart';
 import 'package:depot_telur_36/core/utils/password_hasher.dart';
+import 'package:depot_telur_36/models/activity_log.dart';
 import 'package:depot_telur_36/models/auth_session.dart';
 import 'package:depot_telur_36/models/petugas.dart';
 import 'package:depot_telur_36/models/sync_status.dart';
@@ -273,6 +275,12 @@ class AuthRepository {
         signedInAt: DateTime.now(),
       );
       await _persistSession(session);
+      await _recordAuthActivity(
+        session: session,
+        action: ActivityAction.login,
+        description:
+            'Masuk ke sistem sebagai ${session.role.label} melalui Email/ID Akun (${session.email}).',
+      );
       return session;
     } on AuthGatewayException catch (e) {
       if (e.code == AuthFailureCode.networkUnavailable) {
@@ -303,95 +311,9 @@ class AuthRepository {
     }
   }
 
-  /// Mendaftarkan akun baru melalui `04 Sign Up` dengan role default `PETUGAS`,
-  /// kecuali email tersebut sudah tercatat sebagai `OWNER` di database toko.
-  Future<AuthSession> signUpWithEmail({
-    required String fullName,
-    required String email,
-    required String password,
-    required String confirmPassword,
-  }) async {
-    final nameErr = validateSignUpFullName(fullName);
-    if (nameErr != null) {
-      throw AuthGatewayException(AuthFailureCode.validation, nameErr);
-    }
-    final emailErr = validateSignUpEmail(email);
-    if (emailErr != null) {
-      throw AuthGatewayException(AuthFailureCode.validation, emailErr);
-    }
-    final passErr = validateNewPassword(password);
-    if (passErr != null) {
-      throw AuthGatewayException(AuthFailureCode.validation, passErr);
-    }
-    final confirmErr = validateConfirmPassword(password, confirmPassword);
-    if (confirmErr != null) {
-      throw AuthGatewayException(AuthFailureCode.validation, confirmErr);
-    }
-
-    if (!await _isOnline()) {
-      throw const AuthGatewayException(
-        AuthFailureCode.networkUnavailable,
-        'Pendaftaran akun baru membutuhkan koneksi internet. Silakan coba saat terhubung.',
-      );
-    }
-
-    final cleanName = fullName.trim();
-    final normalizedEmail = email.trim().toLowerCase();
-
-    final localMatch = await _dbHelper.getPetugasByEmail(normalizedEmail);
-    final account = await _gateway.createUserWithEmailAndPassword(
-      fullName: cleanName,
-      email: normalizedEmail,
-      password: password,
-    );
-    final remoteLookup = await _findRemotePetugasByEmailSafe(account.email);
-    final remoteMatch = remoteLookup.petugas;
-
-    final role = _resolveRole(
-      localPetugas: localMatch,
-      remotePetugas: remoteMatch,
-    );
-    final remoteId = _resolveRemoteId(
-      uid: account.uid,
-      localPetugas: localMatch,
-      remotePetugas: remoteMatch,
-    );
-    final accountId = await _resolveAccountId(
-      localPetugas: localMatch,
-      remotePetugas: remoteMatch,
-      email: account.email,
-    );
-
-    final petugas = Petugas(
-      idPetugas: localMatch?.idPetugas,
-      namaPetugas: cleanName,
-      role: role,
-      pin: localMatch?.pin ?? remoteMatch?.pin ?? '1111',
-      email: account.email,
-      accountId: accountId,
-      passwordHash: PasswordHasher.hashPassword(password),
-      remoteId: remoteId,
-      syncStatus: SyncStatus.pending,
-      updatedAt: DateTime.now(),
-    );
-    await _savePetugasLocallyAndCloud(petugas);
-
-    final session = AuthSession(
-      uid: account.uid,
-      email: account.email,
-      accountId: accountId,
-      displayName: cleanName,
-      role: role,
-      petugasRemoteId: remoteId,
-      provider: AuthProviderType.emailPassword,
-      signedInAt: DateTime.now(),
-    );
-    await _persistSession(session);
-    return session;
-  }
-
-  /// Masuk atau daftar cepat dengan Google OAuth, mempertahankan role `OWNER` bila
-  /// email sudah tercatat sebagai Owner atau default `PETUGAS` untuk akun baru.
+  /// Masuk cepat dengan Google OAuth khusus untuk akun yang SUDAH didaftarkan
+  /// oleh Owner pada daftar `petugas`. Email Google yang belum terdaftar akan
+  /// langsung ditolak dan dikeluarkan agar tidak ada pendaftaran mandiri publik.
   Future<AuthSession> signInWithGoogle() async {
     if (!await _isOnline()) {
       throw const AuthGatewayException(
@@ -403,6 +325,7 @@ class AuthRepository {
     final account = await _gateway.signInWithGoogle();
     final normalizedEmail = account.email.trim().toLowerCase();
     if (account.uid.trim().isEmpty || !isValidEmail(normalizedEmail)) {
+      await _gateway.signOut();
       throw const AuthGatewayException(
         AuthFailureCode.configuration,
         'Data akun Google tidak lengkap atau email tidak tersedia.',
@@ -412,6 +335,20 @@ class AuthRepository {
     final localMatch = await _dbHelper.getPetugasByEmail(normalizedEmail);
     final remoteLookup = await _findRemotePetugasByEmailSafe(normalizedEmail);
     final remoteMatch = remoteLookup.petugas;
+
+    if (localMatch == null && remoteMatch == null) {
+      await _gateway.signOut();
+      if (remoteLookup.failed) {
+        throw const AuthGatewayException(
+          AuthFailureCode.networkUnavailable,
+          'Gagal memverifikasi pendaftaran akun di server. Periksa koneksi internet Anda.',
+        );
+      }
+      throw AuthGatewayException(
+        AuthFailureCode.userNotFound,
+        'Email "$normalizedEmail" belum terdaftar. Hubungi Owner DepotTelur36 untuk mendaftarkan akun internal Anda.',
+      );
+    }
 
     final role = _resolveRole(
       localPetugas: localMatch,
@@ -469,6 +406,12 @@ class AuthRepository {
       signedInAt: DateTime.now(),
     );
     await _persistSession(session);
+    await _recordAuthActivity(
+      session: session,
+      action: ActivityAction.login,
+      description:
+          'Masuk ke sistem sebagai ${session.role.label} melalui Google Sign-In (${session.email}).',
+    );
     return session;
   }
 
@@ -514,6 +457,17 @@ class AuthRepository {
 
   Future<void> signOut() async {
     final prefs = await _getPrefs();
+    final currentSession = AuthSession.tryParseJson(
+      prefs.getString(sessionStorageKey),
+    );
+    if (currentSession != null) {
+      await _recordAuthActivity(
+        session: currentSession,
+        action: ActivityAction.logout,
+        description:
+            'Keluar dari sesi ${currentSession.role.label} (${currentSession.displayName}).',
+      );
+    }
     await prefs.remove(sessionStorageKey);
     await _gateway.signOut();
   }
@@ -551,6 +505,12 @@ class AuthRepository {
       signedInAt: DateTime.now(),
     );
     await _persistSession(session);
+    await _recordAuthActivity(
+      session: session,
+      action: ActivityAction.login,
+      description:
+          'Masuk ke sistem secara offline sebagai ${session.role.label} (${session.displayName}).',
+    );
     return session;
   }
 
@@ -573,7 +533,46 @@ class AuthRepository {
       signedInAt: DateTime.now(),
     );
     await _persistSession(session);
+    await _recordAuthActivity(
+      session: session,
+      action: ActivityAction.login,
+      description:
+          'Masuk ke sistem secara lokal sebagai ${session.role.label} (${session.displayName}).',
+    );
     return session;
+  }
+
+  Future<void> _recordAuthActivity({
+    required AuthSession session,
+    required ActivityAction action,
+    required String description,
+  }) async {
+    try {
+      await _dbHelper.insertActivityLog(
+        ActivityLog(
+          remoteId: const Uuid().v4(),
+          actorRemoteId: session.petugasRemoteId.isNotEmpty
+              ? session.petugasRemoteId
+              : session.uid,
+          actorName: session.displayName.trim().isNotEmpty
+              ? session.displayName.trim()
+              : session.email,
+          actorRole: session.role,
+          module: ActivityModule.auth,
+          action: action,
+          entityId: session.uid,
+          entityLabel: session.displayName.trim().isNotEmpty
+              ? session.displayName.trim()
+              : session.email,
+          description: description,
+          createdAt: DateTime.now(),
+          syncStatus: SyncStatus.pending,
+        ),
+      );
+      await _syncService?.trySyncIfOnline();
+    } catch (_) {
+      // Pencatatan log tidak boleh memblokir proses autentikasi utama.
+    }
   }
 
   Future<({Petugas? petugas, bool failed})> _findRemotePetugasByEmailSafe(

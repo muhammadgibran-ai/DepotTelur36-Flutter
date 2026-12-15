@@ -10,6 +10,7 @@ import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/repositories/auth_repository.dart';
 import 'package:depot_telur_36/repositories/inventory_repository.dart';
 import 'package:depot_telur_36/screens/auth/splash_screen.dart';
+import 'package:depot_telur_36/services/auth_gateway.dart';
 import 'package:depot_telur_36/services/sync_service.dart';
 import 'package:depot_telur_36/viewmodels/auth_view_model.dart';
 
@@ -65,9 +66,11 @@ class _DepotTelur36AppState extends State<DepotTelur36App> {
                 .map((user) => user != null)
             : null,
       );
+      final authGateway = hasFirebase ? FirebaseAuthGateway() : null;
       final inventoryRepository = InventoryRepository(
         dbHelper: db,
         syncService: syncService,
+        authGateway: authGateway,
       );
       if (hasFirebase) {
         unawaited(
@@ -79,6 +82,7 @@ class _DepotTelur36AppState extends State<DepotTelur36App> {
 
       final authRepository = AuthRepository(
         dbHelper: db,
+        gateway: authGateway,
         syncService: hasFirebase ? syncService : null,
       );
 

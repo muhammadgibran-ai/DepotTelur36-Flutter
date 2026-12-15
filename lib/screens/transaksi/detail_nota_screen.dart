@@ -2,16 +2,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/models/barang.dart';
-import 'package:depot_telur_36/models/customer.dart';
-import 'package:depot_telur_36/models/petugas.dart';
+import 'package:depot_telur_36/models/dashboard_models.dart';
 import 'package:depot_telur_36/models/sync_status.dart';
 import 'package:depot_telur_36/models/transaksi.dart';
 import 'package:depot_telur_36/viewmodels/transaction_crud_view_model.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
+import 'package:depot_telur_36/widgets/barang_thumbnail.dart';
 import 'package:depot_telur_36/widgets/master_crud_widgets.dart';
 import 'package:depot_telur_36/widgets/transaction_widgets.dart';
 
-/// Layar Pendev `17 Detail & Edit Nota` untuk melihat, mengubah, atau menghapus Nota.
+/// Layar Audit Read-Only `Detail Nota` dengan mekanisme Pengarsipan
+/// Segregation of Duties (tanpa fitur edit maupun hapus permanen).
 class DetailNotaScreen extends StatefulWidget {
   const DetailNotaScreen({
     super.key,
@@ -28,27 +29,12 @@ class DetailNotaScreen extends StatefulWidget {
 
 class _DetailNotaScreenState extends State<DetailNotaScreen> {
   late Nota _nota;
-  late String _tanggalNota;
-  int? _customerId;
-  int? _petugasId;
-  final Map<int, int> _draftQty = <int, int>{};
-  final Map<int, int> _originalQty = <int, int>{};
-  final Map<int, DetailNota> _originalDetails = <int, DetailNota>{};
-  String? _localError;
-  int _errorPulse = 0;
+  bool _hasChanged = false;
 
   @override
   void initState() {
     super.initState();
     _nota = widget.nota;
-    _tanggalNota = _nota.tanggalNota;
-    _customerId = _nota.idCustomer;
-    _petugasId = _nota.idPetugas;
-    for (final detail in _nota.details) {
-      _draftQty[detail.idBarang] = detail.banyaknya;
-      _originalQty[detail.idBarang] = detail.banyaknya;
-      _originalDetails[detail.idBarang] = detail;
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
@@ -63,26 +49,7 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
     if (id == null) return;
     final fresh = await widget.viewModel.reloadNotaById(id);
     if (!mounted || fresh == null) return;
-    setState(() {
-      _nota = fresh;
-      for (final detail in fresh.details) {
-        _originalDetails.putIfAbsent(detail.idBarang, () => detail);
-      }
-    });
-  }
-
-  Customer? _resolveCustomer() {
-    for (final c in widget.viewModel.customers) {
-      if (c.idCustomer == _customerId) return c;
-    }
-    return null;
-  }
-
-  Petugas? _resolvePetugas() {
-    for (final p in widget.viewModel.petugasList) {
-      if (p.idPetugas == _petugasId) return p;
-    }
-    return widget.viewModel.activePetugas;
+    setState(() => _nota = fresh);
   }
 
   Barang? _findLiveMasterBarang(int idBarang) {
@@ -92,397 +59,453 @@ class _DetailNotaScreenState extends State<DetailNotaScreen> {
     return null;
   }
 
-  Barang? _resolveBarang(int idBarang) {
-    final live = _findLiveMasterBarang(idBarang);
-    final historical = _originalDetails[idBarang];
-    if (live != null) {
-      if (historical != null) {
-        return live.copyWith(hargaSatuan: historical.hargaSatuanSnapshot);
-      }
-      return live;
-    }
-    if (historical != null) {
-      return Barang(
-        idBarang: idBarang,
-        namaBarang: historical.namaBarang ?? 'Barang #$idBarang',
-        stokBarang: 0,
-        satuan: historical.satuan ?? 'Unit',
-        hargaSatuan: historical.hargaSatuanSnapshot,
-        remoteId: historical.barangRemoteId ?? 'local-$idBarang',
-        syncStatus: SyncStatus.synced,
-        updatedAt: _nota.updatedAt,
-      );
-    }
-    return null;
-  }
-
-  double _lineSubtotal(CartLineDraft line) {
-    final id = line.barang.idBarang;
-    final historical = id == null ? null : _originalDetails[id];
-    if (historical != null && line.qty == historical.banyaknya) {
-      return historical.jumlah;
-    }
-    return line.subtotal;
-  }
-
-  bool _isPriceDifferentFromMaster(int idBarang) {
-    final historical = _originalDetails[idBarang];
-    final live = _findLiveMasterBarang(idBarang);
-    if (historical == null || live == null) return false;
-    return (live.hargaSatuan - historical.hargaSatuanSnapshot).abs() > 0.0001;
-  }
-
-  int _maxAllowedQtyFor(Barang barang) {
-    final id = barang.idBarang;
-    if (id == null) return barang.stokBarang;
-    return barang.stokBarang + (_originalQty[id] ?? 0);
-  }
-
-  List<CartLineDraft> _buildLines() {
-    final lines = <CartLineDraft>[];
-    for (final entry in _draftQty.entries) {
-      if (entry.value <= 0) continue;
-      final barang = _resolveBarang(entry.key);
-      if (barang != null) {
-        lines.add(CartLineDraft(barang: barang, qty: entry.value));
-      }
-    }
-    return lines;
-  }
-
-  void _setError(String message) {
-    setState(() {
-      _localError = message;
-      _errorPulse++;
-    });
-  }
-
-  Future<void> _pickCustomer() async {
-    final selected = await showEntitySelectorSheet<Customer>(
-      context: context,
-      title: 'Pilih Pelanggan',
-      items: widget.viewModel.customers,
-      labelOf: (c) => c.namaCustomer,
-      selected: _resolveCustomer(),
-      equals: (a, b) => a.idCustomer == b.idCustomer,
-    );
-    if (selected?.idCustomer != null && mounted) {
-      setState(() {
-        _customerId = selected!.idCustomer;
-        _localError = null;
-      });
-    }
-  }
-
-  Future<void> _pickPetugas() async {
-    final selected = await showEntitySelectorSheet<Petugas>(
-      context: context,
-      title: 'Pilih Petugas Kasir',
-      items: widget.viewModel.petugasList,
-      labelOf: (p) => p.namaPetugas,
-      subtitleOf: (p) => p.role.label,
-      selected: _resolvePetugas(),
-      equals: (a, b) => a.idPetugas == b.idPetugas,
-    );
-    if (selected?.idPetugas != null && mounted) {
-      setState(() {
-        _petugasId = selected!.idPetugas;
-        _localError = null;
-      });
-    }
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await pickTransactionDate(context, _tanggalNota);
-    if (picked != null && mounted) {
-      setState(() {
-        _tanggalNota = TransactionCrudViewModel.toIsoDateString(picked);
-        _localError = null;
-      });
-    }
-  }
-
-  Future<void> _openCatalogPicker() async {
-    await showCatalogItemPickerSheet(
-      context: context,
-      title: 'Tambah Barang ke Nota',
-      barangs: widget.viewModel.barangs,
-      currentQtyFor: (b) => b.idBarang == null ? 0 : (_draftQty[b.idBarang!] ?? 0),
-      enforceAvailableStock: false,
-      onAddBarang: (b) {
-        final id = b.idBarang;
-        if (id == null) return;
-        final current = _draftQty[id] ?? 0;
-        final maxAllowed = _maxAllowedQtyFor(b);
-        if (current + 1 > maxAllowed) {
-          _setError(
-            'Stok "${b.namaBarang}" maksimal $maxAllowed ${b.satuan} untuk perubahan nota ini.',
-          );
-          return;
-        }
-        setState(() {
-          _draftQty[id] = current + 1;
-          _localError = null;
-        });
-      },
-    );
-  }
-
-  Future<void> _saveChanges() async {
-    final lines = _buildLines();
-    if (lines.isEmpty) {
-      _setError('Detail nota wajib berisi minimal 1 barang.');
-      return;
-    }
-    final customer = _resolveCustomer();
-    if (customer == null || customer.idCustomer == null) {
-      _setError('Pelanggan wajib dipilih.');
-      return;
-    }
-    final petugas = _resolvePetugas();
-    if (petugas == null || petugas.idPetugas == null) {
-      _setError('Petugas kasir tidak ditemukan.');
-      return;
-    }
-
-    final ok = await widget.viewModel.updateNotaRecord(
-      existing: _nota,
-      tanggalNota: _tanggalNota,
-      customer: customer,
-      petugas: petugas,
-      items: lines
-          .map((e) => (barang: e.barang, banyaknya: e.qty))
-          .toList(growable: false),
-    );
-    if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop(true);
-    } else {
-      setState(() {
-        _localError =
-            widget.viewModel.errorMessage ?? 'Gagal memperbarui nota.';
-        _errorPulse++;
-      });
-    }
-  }
-
-  Future<void> _deleteNota() async {
+  Nota _resolveCurrentNota(TransactionCrudViewModel vm) {
     final id = _nota.idNota;
-    if (id == null) {
-      _setError('Nota lokal tidak memiliki ID.');
-      return;
+    if (id != null) {
+      for (final item in vm.notas) {
+        if (item.idNota == id) return item;
+      }
     }
-    final ok = await widget.viewModel.deleteNotaRecord(id);
-    if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop(true);
-    } else {
-      setState(() {
-        _localError =
-            widget.viewModel.errorMessage ?? 'Gagal menghapus nota.';
-        _errorPulse++;
-      });
+    return _nota;
+  }
+
+  Barang _resolveDisplayBarang(DetailNota detail, Nota nota) {
+    final live = _findLiveMasterBarang(detail.idBarang);
+    if (live != null) {
+      return live.copyWith(hargaSatuan: detail.hargaSatuanSnapshot);
     }
+    return Barang(
+      idBarang: detail.idBarang,
+      namaBarang: detail.namaBarang ?? 'Barang #${detail.idBarang}',
+      stokBarang: 0,
+      satuan: detail.satuan ?? 'Unit',
+      hargaSatuan: detail.hargaSatuanSnapshot,
+      remoteId: detail.barangRemoteId ?? 'local-${detail.idBarang}',
+      syncStatus: SyncStatus.synced,
+      updatedAt: nota.updatedAt,
+    );
+  }
+
+  bool _isPriceDifferentFromMaster(DetailNota detail) {
+    final live = _findLiveMasterBarang(detail.idBarang);
+    if (live == null) return false;
+    return (live.hargaSatuan - detail.hargaSatuanSnapshot).abs() > 0.0001;
+  }
+
+  String _resolveCustomerName(Nota nota) {
+    if ((nota.namaCustomer ?? '').trim().isNotEmpty) {
+      return nota.namaCustomer!.trim();
+    }
+    for (final c in widget.viewModel.customers) {
+      if (c.idCustomer == nota.idCustomer) return c.namaCustomer;
+    }
+    return 'Pelanggan Umum';
+  }
+
+  String _resolvePetugasName(Nota nota) {
+    if ((nota.namaPetugas ?? '').trim().isNotEmpty) {
+      return nota.namaPetugas!.trim();
+    }
+    for (final p in widget.viewModel.petugasList) {
+      if (p.idPetugas == nota.idPetugas) return p.namaPetugas;
+    }
+    return 'Kasir';
+  }
+
+  Future<void> _handleRequestArchive(String reason) async {
+    final current = _resolveCurrentNota(widget.viewModel);
+    final ok = await widget.viewModel.requestArchiveNotaRecord(
+      nota: current,
+      reason: reason,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestNota();
+  }
+
+  Future<void> _handleDirectArchive(String reason) async {
+    final current = _resolveCurrentNota(widget.viewModel);
+    final ok = await widget.viewModel.approveArchiveNotaRecord(
+      nota: current,
+      reasonOverride: reason,
+      directArchive: true,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestNota();
+  }
+
+  Future<void> _handleApproveArchive(String? decisionNote) async {
+    final current = _resolveCurrentNota(widget.viewModel);
+    final ok = await widget.viewModel.approveArchiveNotaRecord(
+      nota: current,
+      decisionNote: decisionNote,
+      directArchive: false,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestNota();
+  }
+
+  Future<void> _handleRejectArchive(String? decisionNote) async {
+    final current = _resolveCurrentNota(widget.viewModel);
+    final ok = await widget.viewModel.rejectArchiveNotaRecord(
+      nota: current,
+      decisionNote: decisionNote,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestNota();
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.viewModel,
-      builder: (context, _) {
-        final vm = widget.viewModel;
-        final lines = _buildLines();
-        final grandTotal = lines.fold(0.0, (sum, l) => sum + _lineSubtotal(l));
-        final customerName =
-            _resolveCustomer()?.namaCustomer ??
-            _nota.namaCustomer ??
-            'Pilih pelanggan';
-        final petugasName =
-            _resolvePetugas()?.namaPetugas ??
-            _nota.namaPetugas ??
-            'Pilih petugas';
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_hasChanged);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.surfaceWarm,
+        body: ListenableBuilder(
+          listenable: widget.viewModel,
+          builder: (context, _) {
+            final vm = widget.viewModel;
+            final nota = _resolveCurrentNota(vm);
+            final details = nota.details;
+            final badgeLabel = switch (nota.archiveStatus) {
+              TransactionArchiveStatus.archived => 'DIARSIPKAN · PERMANEN',
+              TransactionArchiveStatus.pendingApproval =>
+                'MENUNGGU PERSETUJUAN OWNER',
+              TransactionArchiveStatus.active => 'AUDIT READ-ONLY',
+            };
 
-        return Scaffold(
-          backgroundColor: AppColors.surfaceWarm,
-          body: Column(
-            children: [
-              MasterAmberHeader(
-                title: 'Detail Nota #${_nota.idNota ?? '-'}',
-                subtitle: 'Ubah rincian pembelian atau batalkan nota',
-                showBackButton: true,
-                badgeLabel: _nota.syncStatus == SyncStatus.pending
-                    ? 'Pending Sync'
-                    : 'Tersinkron Cloud',
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                  children: [
-                    ShakeOnError(
-                      pulse: _errorPulse,
-                      child: AuthFeedbackBanner(
-                        errorMessage: _localError,
-                        onDismiss: () => setState(() => _localError = null),
-                      ),
+            return Column(
+              children: [
+                MasterAmberHeader(
+                  title: 'Detail Nota #${nota.idNota ?? '-'}',
+                  subtitle: 'Dokumen penjualan final (tidak dapat diubah atau dihapus)',
+                  showBackButton: true,
+                  onBack: () => Navigator.of(context).pop(_hasChanged),
+                  badgeLabel: badgeLabel,
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      14,
+                      16,
+                      MediaQuery.paddingOf(context).bottom + 24,
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.borderSubtle),
+                    children: [
+                      AuthFeedbackBanner(
+                        errorMessage: vm.errorMessage,
+                        infoMessage: vm.successMessage,
+                        onDismiss: vm.clearMessages,
                       ),
-                      child: Column(
-                        children: [
-                          TransactionMetaSelectorTile(
-                            tileKey: const ValueKey('detail_nota_customer'),
-                            label: 'Pelanggan',
-                            valueText: customerName,
-                            leadingIcon: Icons.person_outline_rounded,
-                            trailingIcon: Icons.keyboard_arrow_down_rounded,
-                            onTap: _pickCustomer,
-                          ),
-                          const SizedBox(height: 12),
-                          TransactionMetaSelectorTile(
-                            tileKey: const ValueKey('detail_nota_date'),
-                            label: 'Tanggal Nota',
-                            valueText:
-                                TransactionCrudViewModel.formatDisplayDate(
-                                  _tanggalNota,
-                                ),
-                            leadingIcon: Icons.calendar_today_rounded,
-                            trailingIcon: Icons.edit_calendar_rounded,
-                            onTap: _pickDate,
-                          ),
-                          const SizedBox(height: 12),
-                          TransactionMetaSelectorTile(
-                            tileKey: const ValueKey('detail_nota_petugas'),
-                            label: 'Petugas Kasir',
-                            valueText: petugasName,
-                            leadingIcon: Icons.badge_outlined,
-                            trailingIcon: Icons.keyboard_arrow_down_rounded,
-                            onTap: _pickPetugas,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Rincian Barang Nota (${lines.length})',
-                            style: AppTypography.heading(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          key: const ValueKey('detail_nota_add_item'),
-                          onPressed: _openCatalogPicker,
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            foregroundColor: AppColors.ink,
-                          ),
-                          icon: const Icon(Icons.add_circle_outline_rounded),
-                          label: Text(
-                            'Tambah Barang',
-                            style: AppTypography.body(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.ink,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (lines.isEmpty)
                       Container(
-                        padding: const EdgeInsets.all(20),
+                        key: const ValueKey('nota_immutable_notice'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(top: 1),
+                              child: Icon(
+                                Icons.lock_outline_rounded,
+                                size: 17,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Demi integritas audit, isi nota yang sudah tercatat bersifat final dan tidak dapat diedit maupun dihapus.',
+                                style: AppTypography.body(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: AppColors.borderSubtle),
                         ),
-                        child: Text(
-                          'Belum ada item di nota ini. Ketuk "Tambah Barang" untuk menambahkan item.',
-                          textAlign: TextAlign.center,
-                          style: AppTypography.body(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      )
-                    else
-                      for (final line in lines) ...[
-                        DetailLineItemCard(
-                          itemKeyPrefix: 'detail_nota_${line.barang.idBarang}',
-                          barang: line.barang,
-                          qty: line.qty,
-                          currentWarehouseStock: _maxAllowedQtyFor(line.barang),
-                          maxQty: _maxAllowedQtyFor(line.barang),
-                          isHistoricalPrice: line.barang.idBarang != null &&
-                              _isPriceDifferentFromMaster(
-                                line.barang.idBarang!,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Informasi Nota',
+                              style: AppTypography.heading(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
                               ),
-                          exactSubtotalOverride: _lineSubtotal(line),
-                          onIncrement: () {
-                            final id = line.barang.idBarang!;
-                            final maxAllowed = _maxAllowedQtyFor(line.barang);
-                            if (line.qty + 1 > maxAllowed) {
-                              _setError(
-                                'Stok "${line.barang.namaBarang}" maksimal $maxAllowed ${line.barang.satuan}.',
-                              );
-                              return;
-                            }
-                            setState(() {
-                              _draftQty[id] = line.qty + 1;
-                              _localError = null;
-                            });
-                          },
-                          onDecrement: () {
-                            final id = line.barang.idBarang!;
-                            setState(() {
-                              if (line.qty <= 1) {
-                                _draftQty.remove(id);
-                              } else {
-                                _draftQty[id] = line.qty - 1;
-                              }
-                              _localError = null;
-                            });
-                          },
-                          onRemove: () {
-                            final id = line.barang.idBarang!;
-                            setState(() {
-                              _draftQty.remove(id);
-                              _localError = null;
-                            });
-                          },
+                            ),
+                            const SizedBox(height: 10),
+                            _ReadOnlyInfoRow(
+                              label: 'Nomor Nota',
+                              value: 'Nota #${nota.idNota ?? '-'}',
+                            ),
+                            _ReadOnlyInfoRow(
+                              label: 'Pelanggan',
+                              value: _resolveCustomerName(nota),
+                            ),
+                            _ReadOnlyInfoRow(
+                              label: 'Tanggal Transaksi',
+                              value: TransactionCrudViewModel.formatDisplayDate(
+                                nota.tanggalNota,
+                              ),
+                            ),
+                            _ReadOnlyInfoRow(
+                              label: 'Petugas Kasir',
+                              value: _resolvePetugasName(nota),
+                            ),
+                            _ReadOnlyInfoRow(
+                              label: 'Status Sinkronisasi',
+                              value: nota.syncStatus == SyncStatus.synced
+                                  ? 'Tersinkron ke Cloud'
+                                  : 'Pending Sync (Tersimpan Lokal)',
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 10),
-                      ],
-                  ],
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Rincian Barang (${details.length} item)',
+                              style: AppTypography.heading(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            for (var i = 0; i < details.length; i++) ...[
+                              _ReadOnlyItemRow(
+                                barang: _resolveDisplayBarang(details[i], nota),
+                                qty: details[i].banyaknya,
+                                unitPrice: details[i].hargaSatuanSnapshot,
+                                subtotal: details[i].jumlah,
+                                priceChangedFromMaster:
+                                    _isPriceDifferentFromMaster(details[i]),
+                              ),
+                              if (i < details.length - 1)
+                                const Divider(
+                                  height: 18,
+                                  color: AppColors.borderSubtle,
+                                ),
+                            ],
+                            const Divider(
+                              height: 22,
+                              color: AppColors.borderSubtle,
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Total Nota',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.body(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      formatRupiah(nota.total),
+                                      style: AppTypography.heading(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        color: nota.isArchived
+                                            ? AppColors.textSecondary
+                                            : AppColors.ink,
+                                      ).copyWith(
+                                        decoration: nota.isArchived
+                                            ? TextDecoration.lineThrough
+                                            : TextDecoration.none,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TransactionArchiveAuditPanel(
+                        docLabel: 'Nota',
+                        stockImpactDescription:
+                            'Saat disetujui/diarsipkan, stok ${details.length} barang terjual dikembalikan otomatis dan nota dikeluarkan dari rekap omzet.',
+                        archiveStatus: nota.archiveStatus,
+                        isOwner: vm.isOwner,
+                        isSubmitting: vm.isSubmitting,
+                        archiveRequestedBy: nota.archiveRequestedBy,
+                        archiveRequestedAt: nota.archiveRequestedAt,
+                        archiveReason: nota.archiveReason,
+                        archivedBy: nota.archivedBy,
+                        archivedAt: nota.archivedAt,
+                        archiveDecisionNote: nota.archiveDecisionNote,
+                        archiveRejectedBy: nota.archiveRejectedBy,
+                        archiveRejectedAt: nota.archiveRejectedAt,
+                        onRequestArchive: _handleRequestArchive,
+                        onDirectArchive: _handleDirectArchive,
+                        onApproveArchive: _handleApproveArchive,
+                        onRejectArchive: _handleRejectArchive,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ReadOnlyInfoRow extends StatelessWidget {
+  const _ReadOnlyInfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 122,
+            child: Text(
+              label,
+              style: AppTypography.body(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: AppTypography.body(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReadOnlyItemRow extends StatelessWidget {
+  const _ReadOnlyItemRow({
+    required this.barang,
+    required this.qty,
+    required this.unitPrice,
+    required this.subtotal,
+    required this.priceChangedFromMaster,
+  });
+
+  final Barang barang;
+  final int qty;
+  final double unitPrice;
+  final double subtotal;
+  final bool priceChangedFromMaster;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        BarangThumbnail(barang: barang, size: 42, radius: 10),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                barang.namaBarang,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.heading(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              TransactionBottomSummarySheet(
-                totalLabel: 'Total Pembayaran Nota',
-                totalAmount: grandTotal,
-                deleteLabel: 'Hapus Nota',
-                deleteWarningText:
-                    'Hapus Nota #${_nota.idNota ?? '-'}? Semua stok barang pada nota ini akan dikembalikan ke gudang.',
-                isSubmitting: vm.isSubmitting,
-                saveKey: const ValueKey('detail_nota_save_button'),
-                deleteKey: const ValueKey('detail_nota_delete_button'),
-                onDeleteConfirmed: _deleteNota,
-                onSaveChanges: _saveChanges,
+              const SizedBox(height: 2),
+              Text(
+                '$qty ${barang.satuan} × ${formatRupiah(unitPrice)}',
+                style: AppTypography.body(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
               ),
+              if (priceChangedFromMaster)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    'Harga historis saat transaksi',
+                    style: AppTypography.body(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF92400E),
+                    ),
+                  ),
+                ),
             ],
           ),
-        );
-      },
+        ),
+        const SizedBox(width: 8),
+        Text(
+          formatRupiah(subtotal),
+          style: AppTypography.heading(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: AppColors.ink,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -2,16 +2,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/models/barang.dart';
-import 'package:depot_telur_36/models/petugas.dart';
-import 'package:depot_telur_36/models/supplier.dart';
+import 'package:depot_telur_36/models/dashboard_models.dart';
 import 'package:depot_telur_36/models/sync_status.dart';
 import 'package:depot_telur_36/models/transaksi.dart';
 import 'package:depot_telur_36/viewmodels/transaction_crud_view_model.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
+import 'package:depot_telur_36/widgets/barang_thumbnail.dart';
 import 'package:depot_telur_36/widgets/master_crud_widgets.dart';
 import 'package:depot_telur_36/widgets/transaction_widgets.dart';
 
-/// Layar Pendev `19 Detail & Edit Faktur` untuk melihat, memperbarui, atau menghapus Faktur.
+/// Layar Audit Read-Only `Detail Faktur Masuk` dengan mekanisme Pengarsipan
+/// Segregation of Duties (tanpa fitur edit maupun hapus permanen).
 class DetailFakturScreen extends StatefulWidget {
   const DetailFakturScreen({
     super.key,
@@ -28,29 +29,12 @@ class DetailFakturScreen extends StatefulWidget {
 
 class _DetailFakturScreenState extends State<DetailFakturScreen> {
   late Faktur _faktur;
-  late final TextEditingController _noFakturController;
-  late String _tanggalFaktur;
-  int? _supplierId;
-  int? _petugasId;
-  final Map<int, int> _draftQty = <int, int>{};
-  final Map<int, int> _originalQty = <int, int>{};
-  final Map<int, DetailFaktur> _originalDetails = <int, DetailFaktur>{};
-  String? _localError;
-  int _errorPulse = 0;
+  bool _hasChanged = false;
 
   @override
   void initState() {
     super.initState();
     _faktur = widget.faktur;
-    _noFakturController = TextEditingController(text: _faktur.noFaktur);
-    _tanggalFaktur = _faktur.tanggalFaktur;
-    _supplierId = _faktur.idSupplier;
-    _petugasId = _faktur.idPetugas;
-    for (final detail in _faktur.details) {
-      _draftQty[detail.idBarang] = detail.quantity;
-      _originalQty[detail.idBarang] = detail.quantity;
-      _originalDetails[detail.idBarang] = detail;
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
@@ -60,37 +44,12 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
     });
   }
 
-  @override
-  void dispose() {
-    _noFakturController.dispose();
-    super.dispose();
-  }
-
   Future<void> _refreshLatestFaktur() async {
     final id = _faktur.idFaktur;
     if (id == null) return;
     final fresh = await widget.viewModel.reloadFakturById(id);
     if (!mounted || fresh == null) return;
-    setState(() {
-      _faktur = fresh;
-      for (final detail in fresh.details) {
-        _originalDetails.putIfAbsent(detail.idBarang, () => detail);
-      }
-    });
-  }
-
-  Supplier? _resolveSupplier() {
-    for (final s in widget.viewModel.suppliers) {
-      if (s.idSupplier == _supplierId) return s;
-    }
-    return null;
-  }
-
-  Petugas? _resolvePetugas() {
-    for (final p in widget.viewModel.petugasList) {
-      if (p.idPetugas == _petugasId) return p;
-    }
-    return widget.viewModel.activePetugas;
+    setState(() => _faktur = fresh);
   }
 
   Barang? _findLiveMasterBarang(int idBarang) {
@@ -100,439 +59,453 @@ class _DetailFakturScreenState extends State<DetailFakturScreen> {
     return null;
   }
 
-  Barang? _resolveBarang(int idBarang) {
-    final live = _findLiveMasterBarang(idBarang);
-    final historical = _originalDetails[idBarang];
-    if (live != null) {
-      if (historical != null) {
-        return live.copyWith(hargaSatuan: historical.hargaSatuanSnapshot);
-      }
-      return live;
-    }
-    if (historical != null) {
-      return Barang(
-        idBarang: idBarang,
-        namaBarang: historical.namaBarang ?? 'Barang #$idBarang',
-        stokBarang: 0,
-        satuan: historical.satuan ?? 'Unit',
-        hargaSatuan: historical.hargaSatuanSnapshot,
-        remoteId: historical.barangRemoteId ?? 'local-$idBarang',
-        syncStatus: SyncStatus.synced,
-        updatedAt: _faktur.updatedAt,
-      );
-    }
-    return null;
-  }
-
-  double _lineSubtotal(CartLineDraft line) {
-    final id = line.barang.idBarang;
-    final historical = id == null ? null : _originalDetails[id];
-    if (historical != null && line.qty == historical.quantity) {
-      return historical.jumlah;
-    }
-    return line.subtotal;
-  }
-
-  bool _isPriceDifferentFromMaster(int idBarang) {
-    final historical = _originalDetails[idBarang];
-    final live = _findLiveMasterBarang(idBarang);
-    if (historical == null || live == null) return false;
-    return (live.hargaSatuan - historical.hargaSatuanSnapshot).abs() > 0.0001;
-  }
-
-  List<CartLineDraft> _buildLines() {
-    final lines = <CartLineDraft>[];
-    for (final entry in _draftQty.entries) {
-      if (entry.value <= 0) continue;
-      final barang = _resolveBarang(entry.key);
-      if (barang != null) {
-        lines.add(CartLineDraft(barang: barang, qty: entry.value));
-      }
-    }
-    return lines;
-  }
-
-  void _setError(String message) {
-    setState(() {
-      _localError = message;
-      _errorPulse++;
-    });
-  }
-
-  Future<void> _pickSupplier() async {
-    final selected = await showEntitySelectorSheet<Supplier>(
-      context: context,
-      title: 'Pilih Supplier',
-      items: widget.viewModel.suppliers,
-      labelOf: (s) => s.namaSupplier,
-      subtitleOf: (s) => s.noTelpSupplier,
-      selected: _resolveSupplier(),
-      equals: (a, b) => a.idSupplier == b.idSupplier,
-    );
-    if (selected?.idSupplier != null && mounted) {
-      setState(() {
-        _supplierId = selected!.idSupplier;
-        _localError = null;
-      });
-    }
-  }
-
-  Future<void> _pickPetugas() async {
-    final selected = await showEntitySelectorSheet<Petugas>(
-      context: context,
-      title: 'Pilih Petugas Penerima',
-      items: widget.viewModel.petugasList,
-      labelOf: (p) => p.namaPetugas,
-      subtitleOf: (p) => p.role.label,
-      selected: _resolvePetugas(),
-      equals: (a, b) => a.idPetugas == b.idPetugas,
-    );
-    if (selected?.idPetugas != null && mounted) {
-      setState(() {
-        _petugasId = selected!.idPetugas;
-        _localError = null;
-      });
-    }
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await pickTransactionDate(context, _tanggalFaktur);
-    if (picked != null && mounted) {
-      setState(() {
-        _tanggalFaktur = TransactionCrudViewModel.toIsoDateString(picked);
-        _localError = null;
-      });
-    }
-  }
-
-  Future<void> _openCatalogPicker() async {
-    await showCatalogItemPickerSheet(
-      context: context,
-      title: 'Tambah Barang ke Faktur',
-      barangs: widget.viewModel.barangs,
-      currentQtyFor: (b) => b.idBarang == null ? 0 : (_draftQty[b.idBarang!] ?? 0),
-      enforceAvailableStock: false,
-      onAddBarang: (b) {
-        final id = b.idBarang;
-        if (id == null) return;
-        setState(() {
-          _draftQty[id] = (_draftQty[id] ?? 0) + 1;
-          _localError = null;
-        });
-      },
-    );
-  }
-
-  Future<void> _saveChanges() async {
-    final lines = _buildLines();
-    if (lines.isEmpty) {
-      _setError('Detail faktur wajib berisi minimal 1 barang.');
-      return;
-    }
-    final supplier = _resolveSupplier();
-    if (supplier == null || supplier.idSupplier == null) {
-      _setError('Supplier wajib dipilih.');
-      return;
-    }
-    final petugas = _resolvePetugas();
-    if (petugas == null || petugas.idPetugas == null) {
-      _setError('Petugas penerima tidak ditemukan.');
-      return;
-    }
-
-    final ok = await widget.viewModel.updateFakturRecord(
-      existing: _faktur,
-      noFaktur: _noFakturController.text,
-      tanggalFaktur: _tanggalFaktur,
-      supplier: supplier,
-      petugas: petugas,
-      items: lines
-          .map((e) => (barang: e.barang, quantity: e.qty))
-          .toList(growable: false),
-    );
-    if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop(true);
-    } else {
-      setState(() {
-        _localError =
-            widget.viewModel.errorMessage ?? 'Gagal memperbarui faktur.';
-        _errorPulse++;
-      });
-    }
-  }
-
-  Future<void> _deleteFaktur() async {
+  Faktur _resolveCurrentFaktur(TransactionCrudViewModel vm) {
     final id = _faktur.idFaktur;
-    if (id == null) {
-      _setError('Faktur lokal tidak memiliki ID.');
-      return;
+    if (id != null) {
+      for (final item in vm.fakturs) {
+        if (item.idFaktur == id) return item;
+      }
     }
-    final ok = await widget.viewModel.deleteFakturRecord(id);
-    if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop(true);
-    } else {
-      setState(() {
-        _localError =
-            widget.viewModel.errorMessage ?? 'Gagal menghapus faktur.';
-        _errorPulse++;
-      });
+    return _faktur;
+  }
+
+  Barang _resolveDisplayBarang(DetailFaktur detail, Faktur faktur) {
+    final live = _findLiveMasterBarang(detail.idBarang);
+    if (live != null) {
+      return live.copyWith(hargaSatuan: detail.hargaSatuanSnapshot);
     }
+    return Barang(
+      idBarang: detail.idBarang,
+      namaBarang: detail.namaBarang ?? 'Barang #${detail.idBarang}',
+      stokBarang: 0,
+      satuan: detail.satuan ?? 'Unit',
+      hargaSatuan: detail.hargaSatuanSnapshot,
+      remoteId: detail.barangRemoteId ?? 'local-${detail.idBarang}',
+      syncStatus: SyncStatus.synced,
+      updatedAt: faktur.updatedAt,
+    );
+  }
+
+  bool _isPriceDifferentFromMaster(DetailFaktur detail) {
+    final live = _findLiveMasterBarang(detail.idBarang);
+    if (live == null) return false;
+    return (live.hargaSatuan - detail.hargaSatuanSnapshot).abs() > 0.0001;
+  }
+
+  String _resolveSupplierName(Faktur faktur) {
+    if ((faktur.namaSupplier ?? '').trim().isNotEmpty) {
+      return faktur.namaSupplier!.trim();
+    }
+    for (final s in widget.viewModel.suppliers) {
+      if (s.idSupplier == faktur.idSupplier) return s.namaSupplier;
+    }
+    return 'Supplier';
+  }
+
+  String _resolvePetugasName(Faktur faktur) {
+    if ((faktur.namaPetugas ?? '').trim().isNotEmpty) {
+      return faktur.namaPetugas!.trim();
+    }
+    for (final p in widget.viewModel.petugasList) {
+      if (p.idPetugas == faktur.idPetugas) return p.namaPetugas;
+    }
+    return 'Petugas';
+  }
+
+  Future<void> _handleRequestArchive(String reason) async {
+    final current = _resolveCurrentFaktur(widget.viewModel);
+    final ok = await widget.viewModel.requestArchiveFakturRecord(
+      faktur: current,
+      reason: reason,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestFaktur();
+  }
+
+  Future<void> _handleDirectArchive(String reason) async {
+    final current = _resolveCurrentFaktur(widget.viewModel);
+    final ok = await widget.viewModel.approveArchiveFakturRecord(
+      faktur: current,
+      reasonOverride: reason,
+      directArchive: true,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestFaktur();
+  }
+
+  Future<void> _handleApproveArchive(String? decisionNote) async {
+    final current = _resolveCurrentFaktur(widget.viewModel);
+    final ok = await widget.viewModel.approveArchiveFakturRecord(
+      faktur: current,
+      decisionNote: decisionNote,
+      directArchive: false,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestFaktur();
+  }
+
+  Future<void> _handleRejectArchive(String? decisionNote) async {
+    final current = _resolveCurrentFaktur(widget.viewModel);
+    final ok = await widget.viewModel.rejectArchiveFakturRecord(
+      faktur: current,
+      decisionNote: decisionNote,
+    );
+    if (!mounted || !ok) return;
+    _hasChanged = true;
+    await _refreshLatestFaktur();
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.viewModel,
-      builder: (context, _) {
-        final vm = widget.viewModel;
-        final lines = _buildLines();
-        final grandTotal = lines.fold(0.0, (sum, l) => sum + _lineSubtotal(l));
-        final supplierName =
-            _resolveSupplier()?.namaSupplier ??
-            _faktur.namaSupplier ??
-            'Pilih supplier';
-        final petugasName =
-            _resolvePetugas()?.namaPetugas ??
-            _faktur.namaPetugas ??
-            'Pilih petugas';
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.of(context).pop(_hasChanged);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.surfaceWarm,
+        body: ListenableBuilder(
+          listenable: widget.viewModel,
+          builder: (context, _) {
+            final vm = widget.viewModel;
+            final faktur = _resolveCurrentFaktur(vm);
+            final details = faktur.details;
+            final badgeLabel = switch (faktur.archiveStatus) {
+              TransactionArchiveStatus.archived => 'DIARSIPKAN · PERMANEN',
+              TransactionArchiveStatus.pendingApproval =>
+                'MENUNGGU PERSETUJUAN OWNER',
+              TransactionArchiveStatus.active => 'AUDIT READ-ONLY',
+            };
 
-        return Scaffold(
-          backgroundColor: AppColors.surfaceWarm,
-          body: Column(
-            children: [
-              MasterAmberHeader(
-                title: 'Faktur ${_faktur.noFaktur}',
-                subtitle: 'Edit rincian penerimaan stok atau hapus faktur',
-                showBackButton: true,
-                badgeLabel: _faktur.syncStatus == SyncStatus.pending
-                    ? 'Pending Sync'
-                    : 'Tersinkron Cloud',
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                  children: [
-                    ShakeOnError(
-                      pulse: _errorPulse,
-                      child: AuthFeedbackBanner(
-                        errorMessage: _localError,
-                        onDismiss: () => setState(() => _localError = null),
-                      ),
+            return Column(
+              children: [
+                MasterAmberHeader(
+                  title: 'Detail Faktur',
+                  subtitle: faktur.noFaktur,
+                  showBackButton: true,
+                  onBack: () => Navigator.of(context).pop(_hasChanged),
+                  badgeLabel: badgeLabel,
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      14,
+                      16,
+                      MediaQuery.paddingOf(context).bottom + 24,
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.borderSubtle),
+                    children: [
+                      AuthFeedbackBanner(
+                        errorMessage: vm.errorMessage,
+                        infoMessage: vm.successMessage,
+                        onDismiss: vm.clearMessages,
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'No. Faktur Supplier',
-                            style: AppTypography.body(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            key: const ValueKey('detail_faktur_no_field'),
-                            controller: _noFakturController,
-                            onChanged: (_) {
-                              if (_localError != null) {
-                                setState(() => _localError = null);
-                              }
-                            },
-                            style: AppTypography.body(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: 'Contoh: FKT-20260221-001',
-                              filled: true,
-                              fillColor: AppColors.surfaceWarm,
-                              prefixIcon: const Icon(
-                                Icons.receipt_long_outlined,
-                                size: 19,
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                borderSide: const BorderSide(
-                                  color: AppColors.borderSubtle,
-                                ),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                borderSide: const BorderSide(
-                                  color: AppColors.borderSubtle,
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                borderSide: const BorderSide(
-                                  color: AppColors.ink,
-                                  width: 1.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TransactionMetaSelectorTile(
-                            tileKey: const ValueKey('detail_faktur_supplier'),
-                            label: 'Supplier',
-                            valueText: supplierName,
-                            leadingIcon: Icons.local_shipping_outlined,
-                            trailingIcon: Icons.keyboard_arrow_down_rounded,
-                            onTap: _pickSupplier,
-                          ),
-                          const SizedBox(height: 12),
-                          TransactionMetaSelectorTile(
-                            tileKey: const ValueKey('detail_faktur_date'),
-                            label: 'Tanggal Faktur',
-                            valueText:
-                                TransactionCrudViewModel.formatDisplayDate(
-                                  _tanggalFaktur,
-                                ),
-                            leadingIcon: Icons.calendar_today_rounded,
-                            trailingIcon: Icons.edit_calendar_rounded,
-                            onTap: _pickDate,
-                          ),
-                          const SizedBox(height: 12),
-                          TransactionMetaSelectorTile(
-                            tileKey: const ValueKey('detail_faktur_petugas'),
-                            label: 'Petugas Penerima',
-                            valueText: petugasName,
-                            leadingIcon: Icons.badge_outlined,
-                            trailingIcon: Icons.keyboard_arrow_down_rounded,
-                            onTap: _pickPetugas,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Rincian Barang Faktur (${lines.length})',
-                            style: AppTypography.heading(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          key: const ValueKey('detail_faktur_add_item'),
-                          onPressed: _openCatalogPicker,
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            foregroundColor: AppColors.ink,
-                          ),
-                          icon: const Icon(Icons.add_circle_outline_rounded),
-                          label: Text(
-                            'Tambah Barang',
-                            style: AppTypography.body(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.ink,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (lines.isEmpty)
                       Container(
-                        padding: const EdgeInsets.all(20),
+                        key: const ValueKey('faktur_immutable_notice'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.borderSubtle),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(top: 1),
+                              child: Icon(
+                                Icons.lock_outline_rounded,
+                                size: 17,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Demi integritas audit, isi faktur masuk yang sudah tercatat bersifat final dan tidak dapat diedit maupun dihapus.',
+                                style: AppTypography.body(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: AppColors.borderSubtle),
                         ),
-                        child: Text(
-                          'Belum ada item di faktur ini. Ketuk "Tambah Barang" untuk menambahkan item.',
-                          textAlign: TextAlign.center,
-                          style: AppTypography.body(
-                            fontSize: 13,
-                            color: AppColors.textSecondary,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Informasi Faktur Masuk',
+                              style: AppTypography.heading(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _FakturInfoRow(
+                              label: 'Nomor Faktur',
+                              value: faktur.noFaktur,
+                            ),
+                            _FakturInfoRow(
+                              label: 'Supplier',
+                              value: _resolveSupplierName(faktur),
+                            ),
+                            _FakturInfoRow(
+                              label: 'Tanggal Faktur',
+                              value: TransactionCrudViewModel.formatDisplayDate(
+                                faktur.tanggalFaktur,
+                              ),
+                            ),
+                            _FakturInfoRow(
+                              label: 'Petugas Penerima',
+                              value: _resolvePetugasName(faktur),
+                            ),
+                            _FakturInfoRow(
+                              label: 'Status Sinkronisasi',
+                              value: faktur.syncStatus == SyncStatus.synced
+                                  ? 'Tersinkron ke Cloud'
+                                  : 'Pending Sync (Tersimpan Lokal)',
+                            ),
+                          ],
                         ),
-                      )
-                    else
-                      for (final line in lines) ...[
-                        Builder(
-                          builder: (context) {
-                            final id = line.barang.idBarang!;
-                            final orig = _originalQty[id] ?? 0;
-                            final deltaPreview = line.qty - orig;
-                            return DetailLineItemCard(
-                              itemKeyPrefix: 'detail_faktur_$id',
-                              barang: line.barang,
-                              qty: line.qty,
-                              currentWarehouseStock: line.barang.stokBarang,
-                              stockDeltaPreview: deltaPreview == 0
-                                  ? null
-                                  : deltaPreview,
-                              isHistoricalPrice:
-                                  _isPriceDifferentFromMaster(id),
-                              exactSubtotalOverride: _lineSubtotal(line),
-                              onIncrement: () {
-                                setState(() {
-                                  _draftQty[id] = line.qty + 1;
-                                  _localError = null;
-                                });
-                              },
-                              onDecrement: () {
-                                setState(() {
-                                  if (line.qty <= 1) {
-                                    _draftQty.remove(id);
-                                  } else {
-                                    _draftQty[id] = line.qty - 1;
-                                  }
-                                  _localError = null;
-                                });
-                              },
-                              onRemove: () {
-                                setState(() {
-                                  _draftQty.remove(id);
-                                  _localError = null;
-                                });
-                              },
-                            );
-                          },
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: AppColors.borderSubtle),
                         ),
-                        const SizedBox(height: 10),
-                      ],
-                  ],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Rincian Barang Masuk (${details.length} item)',
+                              style: AppTypography.heading(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            for (var i = 0; i < details.length; i++) ...[
+                              _FakturItemRow(
+                                barang: _resolveDisplayBarang(details[i], faktur),
+                                qty: details[i].quantity,
+                                unitPrice: details[i].hargaSatuanSnapshot,
+                                subtotal: details[i].jumlah,
+                                priceChangedFromMaster:
+                                    _isPriceDifferentFromMaster(details[i]),
+                              ),
+                              if (i < details.length - 1)
+                                const Divider(
+                                  height: 18,
+                                  color: AppColors.borderSubtle,
+                                ),
+                            ],
+                            const Divider(
+                              height: 22,
+                              color: AppColors.borderSubtle,
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Total Faktur',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.body(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      formatRupiah(faktur.total),
+                                      style: AppTypography.heading(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        color: faktur.isArchived
+                                            ? AppColors.textSecondary
+                                            : AppColors.ink,
+                                      ).copyWith(
+                                        decoration: faktur.isArchived
+                                            ? TextDecoration.lineThrough
+                                            : TextDecoration.none,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TransactionArchiveAuditPanel(
+                        docLabel: 'Faktur',
+                        stockImpactDescription:
+                            'Saat disetujui/diarsipkan, penambahan stok ${details.length} barang akan dikurangi kembali secara atomik (jika stok masih mencukupi) dan faktur dikeluarkan dari rekap belanja.',
+                        archiveStatus: faktur.archiveStatus,
+                        isOwner: vm.isOwner,
+                        isSubmitting: vm.isSubmitting,
+                        archiveRequestedBy: faktur.archiveRequestedBy,
+                        archiveRequestedAt: faktur.archiveRequestedAt,
+                        archiveReason: faktur.archiveReason,
+                        archivedBy: faktur.archivedBy,
+                        archivedAt: faktur.archivedAt,
+                        archiveDecisionNote: faktur.archiveDecisionNote,
+                        archiveRejectedBy: faktur.archiveRejectedBy,
+                        archiveRejectedAt: faktur.archiveRejectedAt,
+                        onRequestArchive: _handleRequestArchive,
+                        onDirectArchive: _handleDirectArchive,
+                        onApproveArchive: _handleApproveArchive,
+                        onRejectArchive: _handleRejectArchive,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _FakturInfoRow extends StatelessWidget {
+  const _FakturInfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 122,
+            child: Text(
+              label,
+              style: AppTypography.body(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              style: AppTypography.body(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FakturItemRow extends StatelessWidget {
+  const _FakturItemRow({
+    required this.barang,
+    required this.qty,
+    required this.unitPrice,
+    required this.subtotal,
+    required this.priceChangedFromMaster,
+  });
+
+  final Barang barang;
+  final int qty;
+  final double unitPrice;
+  final double subtotal;
+  final bool priceChangedFromMaster;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        BarangThumbnail(barang: barang, size: 42, radius: 10),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                barang.namaBarang,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.heading(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              TransactionBottomSummarySheet(
-                totalLabel: 'Total Pembelian Faktur',
-                totalAmount: grandTotal,
-                deleteLabel: 'Hapus Faktur',
-                deleteWarningText:
-                    'Hapus Faktur ${_faktur.noFaktur}? Penambahan stok dari faktur ini akan ditarik kembali.',
-                isSubmitting: vm.isSubmitting,
-                saveKey: const ValueKey('detail_faktur_save_button'),
-                deleteKey: const ValueKey('detail_faktur_delete_button'),
-                onDeleteConfirmed: _deleteFaktur,
-                onSaveChanges: _saveChanges,
+              const SizedBox(height: 2),
+              Text(
+                '$qty ${barang.satuan} × ${formatRupiah(unitPrice)}',
+                style: AppTypography.body(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
               ),
+              if (priceChangedFromMaster)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    'Harga historis saat transaksi',
+                    style: AppTypography.body(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF92400E),
+                    ),
+                  ),
+                ),
             ],
           ),
-        );
-      },
+        ),
+        const SizedBox(width: 8),
+        Text(
+          formatRupiah(subtotal),
+          style: AppTypography.heading(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: AppColors.ink,
+          ),
+        ),
+      ],
     );
   }
 }

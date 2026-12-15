@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
+import 'package:depot_telur_36/models/activity_log.dart';
 import 'package:depot_telur_36/models/auth_session.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/dashboard_models.dart';
 import 'package:depot_telur_36/repositories/inventory_repository.dart';
+import 'package:depot_telur_36/screens/audit/activity_log_screen.dart';
 import 'package:depot_telur_36/screens/auth/welcome_screen.dart';
 import 'package:depot_telur_36/screens/laporan/rekap_omzet_screen.dart';
 import 'package:depot_telur_36/screens/master/atur_harga_screen.dart';
@@ -20,6 +22,7 @@ import 'package:depot_telur_36/screens/transaksi/kasir_nota_screen.dart';
 import 'package:depot_telur_36/screens/transaksi/riwayat_faktur_screen.dart';
 import 'package:depot_telur_36/screens/transaksi/riwayat_nota_screen.dart';
 import 'package:depot_telur_36/models/restock_monitor_models.dart';
+import 'package:depot_telur_36/viewmodels/activity_log_view_model.dart';
 import 'package:depot_telur_36/viewmodels/auth_view_model.dart';
 import 'package:depot_telur_36/viewmodels/dashboard_view_model.dart';
 import 'package:depot_telur_36/viewmodels/master_crud_view_model.dart';
@@ -66,6 +69,7 @@ class RoleHomeShellScreen extends StatefulWidget {
     this.transactionViewModelOverride,
     this.rekapViewModelOverride,
     this.restockViewModelOverride,
+    this.activityLogViewModelOverride,
   });
 
   final AuthSession initialSession;
@@ -74,6 +78,7 @@ class RoleHomeShellScreen extends StatefulWidget {
   final TransactionCrudViewModel? transactionViewModelOverride;
   final RekapOmzetViewModel? rekapViewModelOverride;
   final RestockMonitorViewModel? restockViewModelOverride;
+  final ActivityLogViewModel? activityLogViewModelOverride;
 
   @override
   State<RoleHomeShellScreen> createState() => _RoleHomeShellScreenState();
@@ -85,6 +90,7 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
   TransactionCrudViewModel? _ownedTransactionViewModel;
   RekapOmzetViewModel? _ownedRekapViewModel;
   RestockMonitorViewModel? _ownedRestockViewModel;
+  ActivityLogViewModel? _ownedActivityLogViewModel;
   DashboardViewModel? _bridgeListenedVm;
   DashboardViewModel? _tabTrackedVm;
   DashboardTabId? _lastTrackedTab;
@@ -101,12 +107,15 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
       widget.rekapViewModelOverride ?? _ownedRekapViewModel!;
   RestockMonitorViewModel get _restockVm =>
       widget.restockViewModelOverride ?? _ownedRestockViewModel!;
+  ActivityLogViewModel get _activityLogVm =>
+      widget.activityLogViewModelOverride ?? _ownedActivityLogViewModel!;
 
   @override
   void initState() {
     super.initState();
     _searchFocusNode.addListener(_onSearchFocusChanged);
     final repo = _maybeRead<InventoryRepository>(context);
+    repo?.setActiveSession(widget.initialSession);
     if (widget.viewModelOverride == null) {
       _ownedViewModel = repo != null
           ? DashboardViewModel.fromRepository(
@@ -187,6 +196,22 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
         unawaited(_ownedRestockViewModel!.loadData(silent: true));
       }
     }
+    if (widget.activityLogViewModelOverride == null) {
+      if (repo != null) {
+        _ownedActivityLogViewModel = ActivityLogViewModel.fromRepository(
+          session: widget.initialSession,
+          repository: repo,
+        );
+        if (widget.initialSession.isOwner) {
+          unawaited(_ownedActivityLogViewModel!.loadData());
+        }
+      } else {
+        _ownedActivityLogViewModel = ActivityLogViewModel(
+          session: widget.initialSession,
+          dataSource: const EmptyActivityLogDataSource(),
+        );
+      }
+    }
     _attachTabTracker(_vm);
   }
 
@@ -258,6 +283,14 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
         oldWidget.initialSession != widget.initialSession) {
       _ownedRestockViewModel!.updateSession(widget.initialSession);
     }
+    if (_ownedActivityLogViewModel != null &&
+        oldWidget.initialSession != widget.initialSession) {
+      _ownedActivityLogViewModel!.updateSession(widget.initialSession);
+    }
+    if (oldWidget.initialSession != widget.initialSession) {
+      _maybeRead<InventoryRepository>(context)
+          ?.setActiveSession(widget.initialSession);
+    }
     if (widget.viewModelOverride != null &&
         widget.viewModelOverride != oldWidget.viewModelOverride) {
       if (_searchController.text != widget.viewModelOverride!.searchQuery) {
@@ -317,11 +350,13 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
     super.didChangeDependencies();
     final authSession = _maybeWatch<AuthViewModel>(context)?.session;
     if (authSession != null) {
+      _maybeRead<InventoryRepository>(context)?.setActiveSession(authSession);
       _ownedViewModel?.updateSession(authSession);
       _ownedMasterViewModel?.updateSession(authSession);
       _ownedTransactionViewModel?.updateSession(authSession);
       _ownedRekapViewModel?.updateSession(authSession);
       _ownedRestockViewModel?.updateSession(authSession);
+      _ownedActivityLogViewModel?.updateSession(authSession);
     }
   }
 
@@ -332,6 +367,7 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _searchFocusNode.dispose();
     _searchController.dispose();
+    _ownedActivityLogViewModel?.dispose();
     _ownedRestockViewModel?.dispose();
     _ownedRekapViewModel?.dispose();
     _ownedTransactionViewModel?.dispose();
@@ -341,6 +377,7 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
   }
 
   Future<void> _handleSignOut() async {
+    _maybeRead<InventoryRepository>(context)?.setActiveSession(null);
     final auth = _maybeRead<AuthViewModel>(context);
     if (auth != null) {
       await auth.signOut();
@@ -349,6 +386,38 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
     Navigator.of(context).pushAndRemoveUntil(
       buildAuthRoute(const WelcomeScreen()),
       (route) => false,
+    );
+  }
+
+  Future<void> _openActivityLogScreen() async {
+    if (!_vm.isOwner) return;
+    unawaited(_activityLogVm.loadData(silent: true));
+    await Navigator.of(context).push<void>(
+      buildAuthRoute<void>(
+        ActivityLogScreen(viewModel: _activityLogVm),
+      ),
+    );
+  }
+
+  Future<void> _openPendingArchiveQueue() async {
+    if (!_vm.isOwner) return;
+    if (_transactionVm.pendingArchiveNotaCount > 0) {
+      _transactionVm.setNotaArchiveFilter(
+        TransactionArchiveFilter.menungguPersetujuan,
+      );
+      _handleSelectTab(DashboardTabId.nota);
+      return;
+    }
+    _transactionVm.setFakturArchiveFilter(
+      TransactionArchiveFilter.menungguPersetujuan,
+    );
+    await Navigator.of(context).push<void>(
+      buildAuthRoute<void>(
+        RiwayatFakturScreen(
+          viewModel: _transactionVm,
+          onTransactionChanged: _vm.loadDashboardData,
+        ),
+      ),
     );
   }
 
@@ -873,6 +942,174 @@ class _RoleHomeShellScreenState extends State<RoleHomeShellScreen> {
           ],
         ],
       ),
+      if (session.isOwner) ...[
+        const SizedBox(height: 14),
+        ListenableBuilder(
+          listenable: Listenable.merge([_transactionVm, _activityLogVm]),
+          builder: (context, _) {
+            final pendingCount = _transactionVm.totalPendingArchiveCount;
+            final latestLog = _activityLogVm.latestLog;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (pendingCount > 0) ...[
+                  Material(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      key: const ValueKey('owner_pending_archive_banner'),
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        unawaited(_openPendingArchiveQueue());
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: const Color(0xFFF59E0B),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.approval_rounded,
+                                size: 19,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$pendingCount Pengajuan Arsip Menunggu ACC',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.heading(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF92400E),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Tinjau pengajuan arsip Nota/Faktur dari petugas.',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.body(
+                                      fontSize: 11.5,
+                                      color: const Color(0xFF92400E),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              color: Color(0xFF92400E),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                Material(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    key: const ValueKey('owner_open_activity_log_btn'),
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      unawaited(_openActivityLogScreen());
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: AppColors.yolkSoft,
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: const Icon(
+                              Icons.history_rounded,
+                              size: 20,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Log Aktivitas Sistem',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.heading(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  latestLog != null
+                                      ? '${latestLog.actorName} · ${latestLog.action.label} · ${formatHariTanggalJam(latestLog.createdAt)}'
+                                      : 'Pantau pelaku, aksi operasional, hari, dan jam',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.body(
+                                    fontSize: 11.5,
+                                    color: AppColors.textSecondary,
+                                    height: 1.3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: AppColors.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
       const SizedBox(height: 18),
       // Section Perlu Perhatian / Ketersediaan Gudang
       Row(

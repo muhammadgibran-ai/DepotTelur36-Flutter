@@ -23,6 +23,17 @@ enum NotaHistoryDateFilter {
   final String label;
 }
 
+/// Filter status pengarsipan transaksi (Segregation of Duties).
+enum TransactionArchiveFilter {
+  aktif('Aktif'),
+  menungguPersetujuan('Menunggu ACC'),
+  arsip('Arsip');
+
+  const TransactionArchiveFilter(this.label);
+
+  final String label;
+}
+
 /// Baris draft item transaksi yang aktif pada keranjang Nota/Faktur.
 class CartLineDraft {
   const CartLineDraft({
@@ -58,16 +69,25 @@ abstract class TransactionCrudDataSource {
     required List<({Barang barang, int quantity})> items,
   });
 
-  Future<void> updateFaktur({
-    required Faktur existing,
-    required String noFaktur,
-    required String tanggalFaktur,
-    required Supplier supplier,
-    required Petugas petugas,
-    required List<({Barang barang, int quantity})> items,
+  Future<void> requestArchiveFaktur({
+    required Faktur faktur,
+    required String reason,
+    required AuthSession actor,
   });
 
-  Future<void> deleteFaktur(int idFaktur);
+  Future<void> approveArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  });
+
+  Future<void> rejectArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? decisionNote,
+  });
 
   Future<int> createNota({
     required String tanggalNota,
@@ -76,15 +96,25 @@ abstract class TransactionCrudDataSource {
     required List<({Barang barang, int banyaknya})> items,
   });
 
-  Future<void> updateNota({
-    required Nota existing,
-    required String tanggalNota,
-    required Customer customer,
-    required Petugas petugas,
-    required List<({Barang barang, int banyaknya})> items,
+  Future<void> requestArchiveNota({
+    required Nota nota,
+    required String reason,
+    required AuthSession actor,
   });
 
-  Future<void> deleteNota(int idNota);
+  Future<void> approveArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  });
+
+  Future<void> rejectArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? decisionNote,
+  });
 }
 
 /// Implementasi sumber data transaksi terhubung langsung ke [InventoryRepository].
@@ -144,26 +174,47 @@ class RepositoryTransactionCrudDataSource
   }
 
   @override
-  Future<void> updateFaktur({
-    required Faktur existing,
-    required String noFaktur,
-    required String tanggalFaktur,
-    required Supplier supplier,
-    required Petugas petugas,
-    required List<({Barang barang, int quantity})> items,
+  Future<void> requestArchiveFaktur({
+    required Faktur faktur,
+    required String reason,
+    required AuthSession actor,
   }) {
-    return _repository.updateFaktur(
-      existing: existing,
-      noFaktur: noFaktur,
-      tanggalFaktur: tanggalFaktur,
-      supplier: supplier,
-      petugas: petugas,
-      items: items,
+    return _repository.requestArchiveFaktur(
+      faktur: faktur,
+      reason: reason,
+      actor: actor,
     );
   }
 
   @override
-  Future<void> deleteFaktur(int idFaktur) => _repository.deleteFaktur(idFaktur);
+  Future<void> approveArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) {
+    return _repository.approveArchiveFaktur(
+      faktur: faktur,
+      actor: actor,
+      reasonOverride: reasonOverride,
+      decisionNote: decisionNote,
+      directArchive: directArchive,
+    );
+  }
+
+  @override
+  Future<void> rejectArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? decisionNote,
+  }) {
+    return _repository.rejectArchiveFaktur(
+      faktur: faktur,
+      actor: actor,
+      decisionNote: decisionNote,
+    );
+  }
 
   @override
   Future<int> createNota({
@@ -181,24 +232,47 @@ class RepositoryTransactionCrudDataSource
   }
 
   @override
-  Future<void> updateNota({
-    required Nota existing,
-    required String tanggalNota,
-    required Customer customer,
-    required Petugas petugas,
-    required List<({Barang barang, int banyaknya})> items,
+  Future<void> requestArchiveNota({
+    required Nota nota,
+    required String reason,
+    required AuthSession actor,
   }) {
-    return _repository.updateNota(
-      existing: existing,
-      tanggalNota: tanggalNota,
-      customer: customer,
-      petugas: petugas,
-      items: items,
+    return _repository.requestArchiveNota(
+      nota: nota,
+      reason: reason,
+      actor: actor,
     );
   }
 
   @override
-  Future<void> deleteNota(int idNota) => _repository.deleteNota(idNota);
+  Future<void> approveArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) {
+    return _repository.approveArchiveNota(
+      nota: nota,
+      actor: actor,
+      reasonOverride: reasonOverride,
+      decisionNote: decisionNote,
+      directArchive: directArchive,
+    );
+  }
+
+  @override
+  Future<void> rejectArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? decisionNote,
+  }) {
+    return _repository.rejectArchiveNota(
+      nota: nota,
+      actor: actor,
+      decisionNote: decisionNote,
+    );
+  }
 }
 
 /// Sumber data read-only dari [DashboardViewModel] untuk mode uji UI tanpa repo.
@@ -270,18 +344,30 @@ class ReadOnlyTransactionBridgeDataSource implements TransactionCrudDataSource {
       _unsupported();
 
   @override
-  Future<void> updateFaktur({
-    required Faktur existing,
-    required String noFaktur,
-    required String tanggalFaktur,
-    required Supplier supplier,
-    required Petugas petugas,
-    required List<({Barang barang, int quantity})> items,
+  Future<void> requestArchiveFaktur({
+    required Faktur faktur,
+    required String reason,
+    required AuthSession actor,
   }) async =>
       _unsupported();
 
   @override
-  Future<void> deleteFaktur(int idFaktur) async => _unsupported();
+  Future<void> approveArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async =>
+      _unsupported();
+
+  @override
+  Future<void> rejectArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? decisionNote,
+  }) async =>
+      _unsupported();
 
   @override
   Future<int> createNota({
@@ -293,17 +379,30 @@ class ReadOnlyTransactionBridgeDataSource implements TransactionCrudDataSource {
       _unsupported();
 
   @override
-  Future<void> updateNota({
-    required Nota existing,
-    required String tanggalNota,
-    required Customer customer,
-    required Petugas petugas,
-    required List<({Barang barang, int banyaknya})> items,
+  Future<void> requestArchiveNota({
+    required Nota nota,
+    required String reason,
+    required AuthSession actor,
   }) async =>
       _unsupported();
 
   @override
-  Future<void> deleteNota(int idNota) async => _unsupported();
+  Future<void> approveArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async =>
+      _unsupported();
+
+  @override
+  Future<void> rejectArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? decisionNote,
+  }) async =>
+      _unsupported();
 }
 
 /// ViewModel CRUD Transaksi untuk Kasir Nota, Faktur Masuk, Riwayat, dan Edit Detail.
@@ -388,11 +487,15 @@ class TransactionCrudViewModel extends ChangeNotifier {
   // Filter Riwayat Nota (Screen 16) & Riwayat Faktur (Screen 18)
   String _notaHistoryQuery = '';
   NotaHistoryDateFilter _notaDateFilter = NotaHistoryDateFilter.semua;
+  TransactionArchiveFilter _notaArchiveFilter = TransactionArchiveFilter.aktif;
   String _fakturHistoryQuery = '';
   String? _fakturSupplierFilterRemoteId;
+  TransactionArchiveFilter _fakturArchiveFilter =
+      TransactionArchiveFilter.aktif;
 
   // Getters
   AuthSession get session => _session;
+  bool get isOwner => _session.isOwner;
   bool get isLoading => _isLoading;
   bool get isSubmitting => _isSubmitting;
   String? get errorMessage => _errorMessage;
@@ -406,6 +509,18 @@ class TransactionCrudViewModel extends ChangeNotifier {
   List<Faktur> get fakturs => _fakturs;
   List<Nota> get notas => _notas;
 
+  int get activeNotaCount => _notas.where((n) => !n.isArchived).length;
+  int get pendingArchiveNotaCount =>
+      _notas.where((n) => n.isPendingArchive).length;
+  int get archivedNotaCount => _notas.where((n) => n.isArchived).length;
+
+  int get activeFakturCount => _fakturs.where((f) => !f.isArchived).length;
+  int get pendingArchiveFakturCount =>
+      _fakturs.where((f) => f.isPendingArchive).length;
+  int get archivedFakturCount => _fakturs.where((f) => f.isArchived).length;
+  int get totalPendingArchiveCount =>
+      pendingArchiveNotaCount + pendingArchiveFakturCount;
+
   String get kasirSearchQuery => _kasirSearchQuery;
   int? get selectedNotaCustomerId => _selectedNotaCustomerId;
   String get selectedNotaDate => _selectedNotaDate;
@@ -416,8 +531,10 @@ class TransactionCrudViewModel extends ChangeNotifier {
 
   String get notaHistoryQuery => _notaHistoryQuery;
   NotaHistoryDateFilter get notaDateFilter => _notaDateFilter;
+  TransactionArchiveFilter get notaArchiveFilter => _notaArchiveFilter;
   String get fakturHistoryQuery => _fakturHistoryQuery;
   String? get fakturSupplierFilterRemoteId => _fakturSupplierFilterRemoteId;
+  TransactionArchiveFilter get fakturArchiveFilter => _fakturArchiveFilter;
 
   Customer? get selectedNotaCustomer => _findCustomer(_selectedNotaCustomerId);
   Supplier? get selectedFakturSupplier =>
@@ -494,6 +611,12 @@ class TransactionCrudViewModel extends ChangeNotifier {
         .subtract(const Duration(days: 6));
 
     return _notas.where((nota) {
+      final matchesArchive = switch (_notaArchiveFilter) {
+        TransactionArchiveFilter.aktif => !nota.isArchived,
+        TransactionArchiveFilter.menungguPersetujuan => nota.isPendingArchive,
+        TransactionArchiveFilter.arsip => nota.isArchived,
+      };
+      if (!matchesArchive) return false;
       final matchesDate = switch (_notaDateFilter) {
         NotaHistoryDateFilter.semua => true,
         NotaHistoryDateFilter.hariIni => nota.tanggalNota == todayIso,
@@ -507,6 +630,7 @@ class TransactionCrudViewModel extends ChangeNotifier {
       final idStr = nota.idNota?.toString() ?? '';
       final customerName = (nota.namaCustomer ?? '').toLowerCase();
       final petugasName = (nota.namaPetugas ?? '').toLowerCase();
+      final reason = (nota.archiveReason ?? '').toLowerCase();
       final itemsJoined = nota.details
           .map((d) => (d.namaBarang ?? '').toLowerCase())
           .join(' ');
@@ -514,6 +638,7 @@ class TransactionCrudViewModel extends ChangeNotifier {
           'nota #$idStr'.contains(query) ||
           customerName.contains(query) ||
           petugasName.contains(query) ||
+          reason.contains(query) ||
           nota.tanggalNota.toLowerCase().contains(query) ||
           itemsJoined.contains(query);
     }).toList(growable: false);
@@ -524,6 +649,12 @@ class TransactionCrudViewModel extends ChangeNotifier {
     final supplierFilter = _fakturSupplierFilterRemoteId;
 
     return _fakturs.where((faktur) {
+      final matchesArchive = switch (_fakturArchiveFilter) {
+        TransactionArchiveFilter.aktif => !faktur.isArchived,
+        TransactionArchiveFilter.menungguPersetujuan => faktur.isPendingArchive,
+        TransactionArchiveFilter.arsip => faktur.isArchived,
+      };
+      if (!matchesArchive) return false;
       if (supplierFilter != null &&
           supplierFilter.isNotEmpty &&
           faktur.supplierRemoteId != supplierFilter) {
@@ -532,12 +663,14 @@ class TransactionCrudViewModel extends ChangeNotifier {
       if (query.isEmpty) return true;
       final supplierName = (faktur.namaSupplier ?? '').toLowerCase();
       final petugasName = (faktur.namaPetugas ?? '').toLowerCase();
+      final reason = (faktur.archiveReason ?? '').toLowerCase();
       final itemsJoined = faktur.details
           .map((d) => (d.namaBarang ?? '').toLowerCase())
           .join(' ');
       return faktur.noFaktur.toLowerCase().contains(query) ||
           supplierName.contains(query) ||
           petugasName.contains(query) ||
+          reason.contains(query) ||
           faktur.tanggalFaktur.toLowerCase().contains(query) ||
           itemsJoined.contains(query);
     }).toList(growable: false);
@@ -634,8 +767,10 @@ class TransactionCrudViewModel extends ChangeNotifier {
       _pendingRestockSupplierRemoteId = null;
       _notaHistoryQuery = '';
       _notaDateFilter = NotaHistoryDateFilter.semua;
+      _notaArchiveFilter = TransactionArchiveFilter.aktif;
       _fakturHistoryQuery = '';
       _fakturSupplierFilterRemoteId = null;
+      _fakturArchiveFilter = TransactionArchiveFilter.aktif;
       _errorMessage = null;
       _successMessage = null;
     }
@@ -1189,6 +1324,11 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _notifySafely();
   }
 
+  void setNotaArchiveFilter(TransactionArchiveFilter filter) {
+    _notaArchiveFilter = filter;
+    _notifySafely();
+  }
+
   void setFakturHistoryQuery(String query) {
     _fakturHistoryQuery = query;
     _notifySafely();
@@ -1199,7 +1339,12 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _notifySafely();
   }
 
-  // ==================== EDIT & DELETE DETAIL (SCREEN 17 & 19) ====================
+  void setFakturArchiveFilter(TransactionArchiveFilter filter) {
+    _fakturArchiveFilter = filter;
+    _notifySafely();
+  }
+
+  // ==================== AUDIT DETAIL & ARSIP SEGREGATION OF DUTIES ====================
 
   Future<Nota?> reloadNotaById(int idNota) async {
     try {
@@ -1217,12 +1362,9 @@ class TransactionCrudViewModel extends ChangeNotifier {
     }
   }
 
-  Future<bool> updateNotaRecord({
-    required Nota existing,
-    required String tanggalNota,
-    required Customer customer,
-    required Petugas petugas,
-    required List<({Barang barang, int banyaknya})> items,
+  Future<bool> requestArchiveNotaRecord({
+    required Nota nota,
+    required String reason,
   }) async {
     if (_isSubmitting) return false;
     _isSubmitting = true;
@@ -1231,18 +1373,17 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _notifySafely();
 
     try {
-      await _dataSource.updateNota(
-        existing: existing,
-        tanggalNota: tanggalNota,
-        customer: customer,
-        petugas: petugas,
-        items: items,
+      await _dataSource.requestArchiveNota(
+        nota: nota,
+        reason: reason,
+        actor: _session,
       );
       if (_disposed) return true;
-      _successMessage = 'Nota #${existing.idNota ?? '-'} berhasil diperbarui.';
+      _successMessage =
+          'Pengajuan arsip Nota #${nota.idNota ?? '-'} dikirim ke Owner.';
       _isSubmitting = false;
+      await loadData(silent: true);
       _notifySafely();
-      unawaited(loadData(silent: true));
       return true;
     } on MasterDataValidationException catch (e) {
       if (_disposed) return false;
@@ -1252,25 +1393,44 @@ class TransactionCrudViewModel extends ChangeNotifier {
     } catch (e) {
       if (_disposed) return false;
       _isSubmitting = false;
-      _failValidation('Gagal memperbarui nota: $e');
+      _failValidation('Gagal mengajukan arsip nota: $e');
       return false;
     }
   }
 
-  Future<bool> deleteNotaRecord(int idNota) async {
+  Future<bool> approveArchiveNotaRecord({
+    required Nota nota,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async {
     if (_isSubmitting) return false;
+    if (!isOwner) {
+      _failValidation(
+        'Akses ditolak: hanya Owner yang dapat menyetujui atau mengarsipkan langsung Nota.',
+      );
+      return false;
+    }
     _isSubmitting = true;
     _errorMessage = null;
     _successMessage = null;
     _notifySafely();
 
     try {
-      await _dataSource.deleteNota(idNota);
+      await _dataSource.approveArchiveNota(
+        nota: nota,
+        actor: _session,
+        reasonOverride: reasonOverride,
+        decisionNote: decisionNote,
+        directArchive: directArchive,
+      );
       if (_disposed) return true;
-      _successMessage = 'Nota #$idNota dihapus dan stok dikembalikan.';
+      _successMessage = directArchive
+          ? 'Nota #${nota.idNota ?? '-'} diarsipkan permanen & stok dikembalikan.'
+          : 'Pengajuan arsip Nota #${nota.idNota ?? '-'} disetujui & stok dikembalikan.';
       _isSubmitting = false;
+      await loadData(silent: true);
       _notifySafely();
-      unawaited(loadData(silent: true));
       return true;
     } on MasterDataValidationException catch (e) {
       if (_disposed) return false;
@@ -1280,18 +1440,56 @@ class TransactionCrudViewModel extends ChangeNotifier {
     } catch (e) {
       if (_disposed) return false;
       _isSubmitting = false;
-      _failValidation('Gagal menghapus nota: $e');
+      _failValidation('Gagal mengarsipkan nota: $e');
       return false;
     }
   }
 
-  Future<bool> updateFakturRecord({
-    required Faktur existing,
-    required String noFaktur,
-    required String tanggalFaktur,
-    required Supplier supplier,
-    required Petugas petugas,
-    required List<({Barang barang, int quantity})> items,
+  Future<bool> rejectArchiveNotaRecord({
+    required Nota nota,
+    String? decisionNote,
+  }) async {
+    if (_isSubmitting) return false;
+    if (!isOwner) {
+      _failValidation(
+        'Akses ditolak: hanya Owner yang dapat menolak pengajuan arsip Nota.',
+      );
+      return false;
+    }
+    _isSubmitting = true;
+    _errorMessage = null;
+    _successMessage = null;
+    _notifySafely();
+
+    try {
+      await _dataSource.rejectArchiveNota(
+        nota: nota,
+        actor: _session,
+        decisionNote: decisionNote,
+      );
+      if (_disposed) return true;
+      _successMessage =
+          'Pengajuan arsip Nota #${nota.idNota ?? '-'} ditolak. Transaksi tetap aktif.';
+      _isSubmitting = false;
+      await loadData(silent: true);
+      _notifySafely();
+      return true;
+    } on MasterDataValidationException catch (e) {
+      if (_disposed) return false;
+      _isSubmitting = false;
+      _failValidation(e.message);
+      return false;
+    } catch (e) {
+      if (_disposed) return false;
+      _isSubmitting = false;
+      _failValidation('Gagal menolak pengajuan arsip nota: $e');
+      return false;
+    }
+  }
+
+  Future<bool> requestArchiveFakturRecord({
+    required Faktur faktur,
+    required String reason,
   }) async {
     if (_isSubmitting) return false;
     _isSubmitting = true;
@@ -1300,19 +1498,17 @@ class TransactionCrudViewModel extends ChangeNotifier {
     _notifySafely();
 
     try {
-      await _dataSource.updateFaktur(
-        existing: existing,
-        noFaktur: noFaktur,
-        tanggalFaktur: tanggalFaktur,
-        supplier: supplier,
-        petugas: petugas,
-        items: items,
+      await _dataSource.requestArchiveFaktur(
+        faktur: faktur,
+        reason: reason,
+        actor: _session,
       );
       if (_disposed) return true;
-      _successMessage = 'Faktur ${noFaktur.trim()} berhasil diperbarui.';
+      _successMessage =
+          'Pengajuan arsip Faktur ${faktur.noFaktur} dikirim ke Owner.';
       _isSubmitting = false;
+      await loadData(silent: true);
       _notifySafely();
-      unawaited(loadData(silent: true));
       return true;
     } on MasterDataValidationException catch (e) {
       if (_disposed) return false;
@@ -1322,25 +1518,44 @@ class TransactionCrudViewModel extends ChangeNotifier {
     } catch (e) {
       if (_disposed) return false;
       _isSubmitting = false;
-      _failValidation('Gagal memperbarui faktur: $e');
+      _failValidation('Gagal mengajukan arsip faktur: $e');
       return false;
     }
   }
 
-  Future<bool> deleteFakturRecord(int idFaktur) async {
+  Future<bool> approveArchiveFakturRecord({
+    required Faktur faktur,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async {
     if (_isSubmitting) return false;
+    if (!isOwner) {
+      _failValidation(
+        'Akses ditolak: hanya Owner yang dapat menyetujui atau mengarsipkan langsung Faktur.',
+      );
+      return false;
+    }
     _isSubmitting = true;
     _errorMessage = null;
     _successMessage = null;
     _notifySafely();
 
     try {
-      await _dataSource.deleteFaktur(idFaktur);
+      await _dataSource.approveArchiveFaktur(
+        faktur: faktur,
+        actor: _session,
+        reasonOverride: reasonOverride,
+        decisionNote: decisionNote,
+        directArchive: directArchive,
+      );
       if (_disposed) return true;
-      _successMessage = 'Faktur berhasil dihapus dan stok disesuaikan.';
+      _successMessage = directArchive
+          ? 'Faktur ${faktur.noFaktur} diarsipkan permanen & stok disesuaikan.'
+          : 'Pengajuan arsip Faktur ${faktur.noFaktur} disetujui & stok disesuaikan.';
       _isSubmitting = false;
+      await loadData(silent: true);
       _notifySafely();
-      unawaited(loadData(silent: true));
       return true;
     } on MasterDataValidationException catch (e) {
       if (_disposed) return false;
@@ -1350,7 +1565,49 @@ class TransactionCrudViewModel extends ChangeNotifier {
     } catch (e) {
       if (_disposed) return false;
       _isSubmitting = false;
-      _failValidation('Gagal menghapus faktur: $e');
+      _failValidation('Gagal mengarsipkan faktur: $e');
+      return false;
+    }
+  }
+
+  Future<bool> rejectArchiveFakturRecord({
+    required Faktur faktur,
+    String? decisionNote,
+  }) async {
+    if (_isSubmitting) return false;
+    if (!isOwner) {
+      _failValidation(
+        'Akses ditolak: hanya Owner yang dapat menolak pengajuan arsip Faktur.',
+      );
+      return false;
+    }
+    _isSubmitting = true;
+    _errorMessage = null;
+    _successMessage = null;
+    _notifySafely();
+
+    try {
+      await _dataSource.rejectArchiveFaktur(
+        faktur: faktur,
+        actor: _session,
+        decisionNote: decisionNote,
+      );
+      if (_disposed) return true;
+      _successMessage =
+          'Pengajuan arsip Faktur ${faktur.noFaktur} ditolak. Transaksi tetap aktif.';
+      _isSubmitting = false;
+      await loadData(silent: true);
+      _notifySafely();
+      return true;
+    } on MasterDataValidationException catch (e) {
+      if (_disposed) return false;
+      _isSubmitting = false;
+      _failValidation(e.message);
+      return false;
+    } catch (e) {
+      if (_disposed) return false;
+      _isSubmitting = false;
+      _failValidation('Gagal menolak pengajuan arsip faktur: $e');
       return false;
     }
   }

@@ -1,5 +1,53 @@
 import 'package:depot_telur_36/models/sync_status.dart';
 
+/// Status siklus hidup pengarsipan transaksi dengan konsep Segregation of Duties:
+/// - `active`: transaksi aktif, memengaruhi stok, omzet, laporan, dan restok.
+/// - `pendingApproval`: petugas telah mengajukan arsip dengan alasan dan menunggu
+///   persetujuan Owner; transaksi MASIH aktif sampai Owner menyetujui.
+/// - `archived`: transaksi diarsipkan permanen satu arah; stok telah direkonsiliasi
+///   dan transaksi dikecualikan dari seluruh laporan operasional inti.
+enum TransactionArchiveStatus {
+  active('ACTIVE', 'Aktif'),
+  pendingApproval('PENDING_APPROVAL', 'Menunggu Persetujuan'),
+  archived('ARCHIVED', 'Diarsipkan');
+
+  const TransactionArchiveStatus(this.value, this.label);
+
+  final String value;
+  final String label;
+
+  static TransactionArchiveStatus fromString(
+    String? raw, {
+    bool fallbackIsArchived = false,
+  }) {
+    final normalized = (raw ?? '').trim().toUpperCase();
+    for (final status in TransactionArchiveStatus.values) {
+      if (status.value == normalized) return status;
+    }
+    return fallbackIsArchived
+        ? TransactionArchiveStatus.archived
+        : TransactionArchiveStatus.active;
+  }
+}
+
+bool _parseSqliteBool(Object? raw) {
+  if (raw is bool) return raw;
+  if (raw is num) return raw.toInt() != 0;
+  if (raw is String) {
+    final lower = raw.trim().toLowerCase();
+    return lower == '1' || lower == 'true';
+  }
+  return false;
+}
+
+DateTime? _parseOptionalDateTime(Object? raw) {
+  if (raw is DateTime) return raw;
+  if (raw is String && raw.trim().isNotEmpty) {
+    return DateTime.tryParse(raw.trim());
+  }
+  return null;
+}
+
 /// Model data tabel `faktur` (Pembelian Barang Masuk dari Supplier).
 class Faktur {
   const Faktur({
@@ -17,6 +65,18 @@ class Faktur {
     this.details = const [],
     this.namaSupplier,
     this.namaPetugas,
+    this.archiveStatus = TransactionArchiveStatus.active,
+    this.archiveRequestedBy,
+    this.archiveRequestedById,
+    this.archiveRequestedAt,
+    this.archiveReason,
+    this.archivedBy,
+    this.archivedById,
+    this.archivedAt,
+    this.archiveDecisionNote,
+    this.archiveRejectedBy,
+    this.archiveRejectedAt,
+    this.cloudStockState = 0,
   });
 
   final int? idFaktur;
@@ -35,6 +95,30 @@ class Faktur {
   /// Atribut bantu hasil JOIN untuk tampilan UI.
   final String? namaSupplier;
   final String? namaPetugas;
+
+  /// Metadata Segregation of Duties & Pengarsipan Permanen.
+  final TransactionArchiveStatus archiveStatus;
+  final String? archiveRequestedBy;
+  final String? archiveRequestedById;
+  final DateTime? archiveRequestedAt;
+  final String? archiveReason;
+  final String? archivedBy;
+  final String? archivedById;
+  final DateTime? archivedAt;
+  final String? archiveDecisionNote;
+  final String? archiveRejectedBy;
+  final DateTime? archiveRejectedAt;
+
+  /// Status sinkronisasi stok ke Cloud (khusus SQLite lokal, tidak dikirim ke Firestore):
+  /// 0 = pembuatan belum disinkron ke stok cloud,
+  /// 1 = pembuatan sudah disinkron ke stok cloud,
+  /// 2 = pembalikan stok arsip sudah disinkron ke stok cloud.
+  final int cloudStockState;
+
+  bool get isArchived => archiveStatus == TransactionArchiveStatus.archived;
+  bool get isPendingArchive =>
+      archiveStatus == TransactionArchiveStatus.pendingApproval;
+  bool get isOperationalActive => !isArchived;
 
   static double hitungTotal(List<DetailFaktur> items) {
     return items.fold<double>(0.0, (sum, item) => sum + item.jumlah);
@@ -55,6 +139,20 @@ class Faktur {
     List<DetailFaktur>? details,
     String? namaSupplier,
     String? namaPetugas,
+    TransactionArchiveStatus? archiveStatus,
+    String? archiveRequestedBy,
+    String? archiveRequestedById,
+    DateTime? archiveRequestedAt,
+    String? archiveReason,
+    String? archivedBy,
+    String? archivedById,
+    DateTime? archivedAt,
+    String? archiveDecisionNote,
+    String? archiveRejectedBy,
+    DateTime? archiveRejectedAt,
+    int? cloudStockState,
+    bool clearArchiveRequest = false,
+    bool clearArchiveRejection = false,
   }) {
     return Faktur(
       idFaktur: idFaktur ?? this.idFaktur,
@@ -71,6 +169,30 @@ class Faktur {
       details: details ?? this.details,
       namaSupplier: namaSupplier ?? this.namaSupplier,
       namaPetugas: namaPetugas ?? this.namaPetugas,
+      archiveStatus: archiveStatus ?? this.archiveStatus,
+      archiveRequestedBy: clearArchiveRequest
+          ? null
+          : (archiveRequestedBy ?? this.archiveRequestedBy),
+      archiveRequestedById: clearArchiveRequest
+          ? null
+          : (archiveRequestedById ?? this.archiveRequestedById),
+      archiveRequestedAt: clearArchiveRequest
+          ? null
+          : (archiveRequestedAt ?? this.archiveRequestedAt),
+      archiveReason: clearArchiveRequest
+          ? null
+          : (archiveReason ?? this.archiveReason),
+      archivedBy: archivedBy ?? this.archivedBy,
+      archivedById: archivedById ?? this.archivedById,
+      archivedAt: archivedAt ?? this.archivedAt,
+      archiveDecisionNote: archiveDecisionNote ?? this.archiveDecisionNote,
+      archiveRejectedBy: clearArchiveRejection
+          ? null
+          : (archiveRejectedBy ?? this.archiveRejectedBy),
+      archiveRejectedAt: clearArchiveRejection
+          ? null
+          : (archiveRejectedAt ?? this.archiveRejectedAt),
+      cloudStockState: cloudStockState ?? this.cloudStockState,
     );
   }
 
@@ -87,6 +209,19 @@ class Faktur {
       'petugas_remote_id': petugasRemoteId,
       'sync_status': syncStatus.value,
       'updated_at': updatedAt.toIso8601String(),
+      'archive_status': archiveStatus.value,
+      'is_archived': isArchived ? 1 : 0,
+      'archive_requested_by': archiveRequestedBy,
+      'archive_requested_by_id': archiveRequestedById,
+      'archive_requested_at': archiveRequestedAt?.toIso8601String(),
+      'archive_reason': archiveReason,
+      'archived_by': archivedBy,
+      'archived_by_id': archivedById,
+      'archived_at': archivedAt?.toIso8601String(),
+      'archive_decision_note': archiveDecisionNote,
+      'archive_rejected_by': archiveRejectedBy,
+      'archive_rejected_at': archiveRejectedAt?.toIso8601String(),
+      'cloud_stock_state': cloudStockState,
     };
   }
 
@@ -94,6 +229,7 @@ class Faktur {
     Map<String, dynamic> map, {
     List<DetailFaktur> details = const [],
   }) {
+    final fallbackArchived = _parseSqliteBool(map['is_archived']);
     return Faktur(
       idFaktur: (map['id_faktur'] as num?)?.toInt(),
       noFaktur: (map['no_faktur'] as String?) ?? '',
@@ -105,11 +241,27 @@ class Faktur {
       supplierRemoteId: map['supplier_remote_id'] as String?,
       petugasRemoteId: map['petugas_remote_id'] as String?,
       syncStatus: SyncStatus.fromString(map['sync_status'] as String?),
-      updatedAt: DateTime.tryParse((map['updated_at'] as String?) ?? '') ??
+      updatedAt:
+          DateTime.tryParse((map['updated_at'] as String?) ?? '') ??
           DateTime.now(),
       details: details,
       namaSupplier: map['nama_supplier'] as String?,
       namaPetugas: map['nama_petugas'] as String?,
+      archiveStatus: TransactionArchiveStatus.fromString(
+        map['archive_status'] as String?,
+        fallbackIsArchived: fallbackArchived,
+      ),
+      archiveRequestedBy: map['archive_requested_by'] as String?,
+      archiveRequestedById: map['archive_requested_by_id'] as String?,
+      archiveRequestedAt: _parseOptionalDateTime(map['archive_requested_at']),
+      archiveReason: map['archive_reason'] as String?,
+      archivedBy: map['archived_by'] as String?,
+      archivedById: map['archived_by_id'] as String?,
+      archivedAt: _parseOptionalDateTime(map['archived_at']),
+      archiveDecisionNote: map['archive_decision_note'] as String?,
+      archiveRejectedBy: map['archive_rejected_by'] as String?,
+      archiveRejectedAt: _parseOptionalDateTime(map['archive_rejected_at']),
+      cloudStockState: (map['cloud_stock_state'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -123,6 +275,18 @@ class Faktur {
       'remote_id': remoteId,
       'updated_at': updatedAt.toIso8601String(),
       'details': details.map((d) => d.toFirestore()).toList(),
+      'archive_status': archiveStatus.value,
+      'is_archived': isArchived,
+      'archive_requested_by': archiveRequestedBy,
+      'archive_requested_by_id': archiveRequestedById,
+      'archive_requested_at': archiveRequestedAt?.toIso8601String(),
+      'archive_reason': archiveReason,
+      'archived_by': archivedBy,
+      'archived_by_id': archivedById,
+      'archived_at': archivedAt?.toIso8601String(),
+      'archive_decision_note': archiveDecisionNote,
+      'archive_rejected_by': archiveRejectedBy,
+      'archive_rejected_at': archiveRejectedAt?.toIso8601String(),
     };
   }
 }
@@ -221,6 +385,18 @@ class Nota {
     this.details = const [],
     this.namaCustomer,
     this.namaPetugas,
+    this.archiveStatus = TransactionArchiveStatus.active,
+    this.archiveRequestedBy,
+    this.archiveRequestedById,
+    this.archiveRequestedAt,
+    this.archiveReason,
+    this.archivedBy,
+    this.archivedById,
+    this.archivedAt,
+    this.archiveDecisionNote,
+    this.archiveRejectedBy,
+    this.archiveRejectedAt,
+    this.cloudStockState = 0,
   });
 
   final int? idNota;
@@ -238,6 +414,27 @@ class Nota {
   /// Atribut bantu hasil JOIN untuk tampilan UI.
   final String? namaCustomer;
   final String? namaPetugas;
+
+  /// Metadata Segregation of Duties & Pengarsipan Permanen.
+  final TransactionArchiveStatus archiveStatus;
+  final String? archiveRequestedBy;
+  final String? archiveRequestedById;
+  final DateTime? archiveRequestedAt;
+  final String? archiveReason;
+  final String? archivedBy;
+  final String? archivedById;
+  final DateTime? archivedAt;
+  final String? archiveDecisionNote;
+  final String? archiveRejectedBy;
+  final DateTime? archiveRejectedAt;
+
+  /// Status sinkronisasi stok ke Cloud (khusus SQLite lokal, tidak dikirim ke Firestore).
+  final int cloudStockState;
+
+  bool get isArchived => archiveStatus == TransactionArchiveStatus.archived;
+  bool get isPendingArchive =>
+      archiveStatus == TransactionArchiveStatus.pendingApproval;
+  bool get isOperationalActive => !isArchived;
 
   static double hitungTotal(List<DetailNota> items) {
     return items.fold<double>(0.0, (sum, item) => sum + item.jumlah);
@@ -257,6 +454,20 @@ class Nota {
     List<DetailNota>? details,
     String? namaCustomer,
     String? namaPetugas,
+    TransactionArchiveStatus? archiveStatus,
+    String? archiveRequestedBy,
+    String? archiveRequestedById,
+    DateTime? archiveRequestedAt,
+    String? archiveReason,
+    String? archivedBy,
+    String? archivedById,
+    DateTime? archivedAt,
+    String? archiveDecisionNote,
+    String? archiveRejectedBy,
+    DateTime? archiveRejectedAt,
+    int? cloudStockState,
+    bool clearArchiveRequest = false,
+    bool clearArchiveRejection = false,
   }) {
     return Nota(
       idNota: idNota ?? this.idNota,
@@ -272,6 +483,30 @@ class Nota {
       details: details ?? this.details,
       namaCustomer: namaCustomer ?? this.namaCustomer,
       namaPetugas: namaPetugas ?? this.namaPetugas,
+      archiveStatus: archiveStatus ?? this.archiveStatus,
+      archiveRequestedBy: clearArchiveRequest
+          ? null
+          : (archiveRequestedBy ?? this.archiveRequestedBy),
+      archiveRequestedById: clearArchiveRequest
+          ? null
+          : (archiveRequestedById ?? this.archiveRequestedById),
+      archiveRequestedAt: clearArchiveRequest
+          ? null
+          : (archiveRequestedAt ?? this.archiveRequestedAt),
+      archiveReason: clearArchiveRequest
+          ? null
+          : (archiveReason ?? this.archiveReason),
+      archivedBy: archivedBy ?? this.archivedBy,
+      archivedById: archivedById ?? this.archivedById,
+      archivedAt: archivedAt ?? this.archivedAt,
+      archiveDecisionNote: archiveDecisionNote ?? this.archiveDecisionNote,
+      archiveRejectedBy: clearArchiveRejection
+          ? null
+          : (archiveRejectedBy ?? this.archiveRejectedBy),
+      archiveRejectedAt: clearArchiveRejection
+          ? null
+          : (archiveRejectedAt ?? this.archiveRejectedAt),
+      cloudStockState: cloudStockState ?? this.cloudStockState,
     );
   }
 
@@ -287,6 +522,19 @@ class Nota {
       'customer_remote_id': customerRemoteId,
       'sync_status': syncStatus.value,
       'updated_at': updatedAt.toIso8601String(),
+      'archive_status': archiveStatus.value,
+      'is_archived': isArchived ? 1 : 0,
+      'archive_requested_by': archiveRequestedBy,
+      'archive_requested_by_id': archiveRequestedById,
+      'archive_requested_at': archiveRequestedAt?.toIso8601String(),
+      'archive_reason': archiveReason,
+      'archived_by': archivedBy,
+      'archived_by_id': archivedById,
+      'archived_at': archivedAt?.toIso8601String(),
+      'archive_decision_note': archiveDecisionNote,
+      'archive_rejected_by': archiveRejectedBy,
+      'archive_rejected_at': archiveRejectedAt?.toIso8601String(),
+      'cloud_stock_state': cloudStockState,
     };
   }
 
@@ -294,6 +542,7 @@ class Nota {
     Map<String, dynamic> map, {
     List<DetailNota> details = const [],
   }) {
+    final fallbackArchived = _parseSqliteBool(map['is_archived']);
     return Nota(
       idNota: (map['id_nota'] as num?)?.toInt(),
       tanggalNota: (map['tanggal_nota'] as String?) ?? '',
@@ -304,11 +553,27 @@ class Nota {
       petugasRemoteId: map['petugas_remote_id'] as String?,
       customerRemoteId: map['customer_remote_id'] as String?,
       syncStatus: SyncStatus.fromString(map['sync_status'] as String?),
-      updatedAt: DateTime.tryParse((map['updated_at'] as String?) ?? '') ??
+      updatedAt:
+          DateTime.tryParse((map['updated_at'] as String?) ?? '') ??
           DateTime.now(),
       details: details,
       namaCustomer: map['nama_customer'] as String?,
       namaPetugas: map['nama_petugas'] as String?,
+      archiveStatus: TransactionArchiveStatus.fromString(
+        map['archive_status'] as String?,
+        fallbackIsArchived: fallbackArchived,
+      ),
+      archiveRequestedBy: map['archive_requested_by'] as String?,
+      archiveRequestedById: map['archive_requested_by_id'] as String?,
+      archiveRequestedAt: _parseOptionalDateTime(map['archive_requested_at']),
+      archiveReason: map['archive_reason'] as String?,
+      archivedBy: map['archived_by'] as String?,
+      archivedById: map['archived_by_id'] as String?,
+      archivedAt: _parseOptionalDateTime(map['archived_at']),
+      archiveDecisionNote: map['archive_decision_note'] as String?,
+      archiveRejectedBy: map['archive_rejected_by'] as String?,
+      archiveRejectedAt: _parseOptionalDateTime(map['archive_rejected_at']),
+      cloudStockState: (map['cloud_stock_state'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -321,6 +586,18 @@ class Nota {
       'remote_id': remoteId,
       'updated_at': updatedAt.toIso8601String(),
       'details': details.map((d) => d.toFirestore()).toList(),
+      'archive_status': archiveStatus.value,
+      'is_archived': isArchived,
+      'archive_requested_by': archiveRequestedBy,
+      'archive_requested_by_id': archiveRequestedById,
+      'archive_requested_at': archiveRequestedAt?.toIso8601String(),
+      'archive_reason': archiveReason,
+      'archived_by': archivedBy,
+      'archived_by_id': archivedById,
+      'archived_at': archivedAt?.toIso8601String(),
+      'archive_decision_note': archiveDecisionNote,
+      'archive_rejected_by': archiveRejectedBy,
+      'archive_rejected_at': archiveRejectedAt?.toIso8601String(),
     };
   }
 }

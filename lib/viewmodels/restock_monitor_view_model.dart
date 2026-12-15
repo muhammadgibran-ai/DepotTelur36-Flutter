@@ -148,7 +148,8 @@ class RestockMonitorViewModel extends ChangeNotifier {
         if (s.remoteId.trim().isNotEmpty) s.remoteId.trim(): s,
     };
 
-    final sortedFakturs = List<Faktur>.from(_fakturs)
+    // Hanya faktur aktif (bukan Arsip) yang dijadikan acuan supplier terakhir restok.
+    final sortedFakturs = _fakturs.where((f) => !f.isArchived).toList()
       ..sort((a, b) {
         final dateCmp = b.tanggalFaktur.compareTo(a.tanggalFaktur);
         if (dateCmp != 0) return dateCmp;

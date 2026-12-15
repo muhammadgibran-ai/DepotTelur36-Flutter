@@ -129,6 +129,8 @@ class MasterAmberHeader extends StatelessWidget {
                           ),
                           child: Text(
                             badgeLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: AppTypography.body(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,

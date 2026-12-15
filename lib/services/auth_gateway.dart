@@ -63,6 +63,14 @@ abstract class AuthGateway {
     required String password,
   });
 
+  /// Mendaftarkan akun petugas/owner baru dari sesi Owner aktif tanpa
+  /// mengeluarkan (sign out) sesi Owner di aplikasi utama.
+  Future<AuthAccountSnapshot> provisionStaffAccount({
+    required String fullName,
+    required String email,
+    required String password,
+  });
+
   Future<AuthAccountSnapshot> signInWithGoogle();
 
   Future<void> sendPasswordResetEmail(String email);
@@ -169,6 +177,66 @@ class FirebaseAuthGateway implements AuthGateway {
         AuthFailureCode.unknown,
         'Gagal mendaftarkan akun: $e',
       );
+    }
+  }
+
+  @override
+  Future<AuthAccountSnapshot> provisionStaffAccount({
+    required String fullName,
+    required String email,
+    required String password,
+  }) async {
+    _ensureFirebaseReady();
+    if (_firebaseAuthOverride != null) {
+      return createUserWithEmailAndPassword(
+        fullName: fullName,
+        email: email,
+        password: password,
+      );
+    }
+    FirebaseApp? secondaryApp;
+    try {
+      final primaryApp = Firebase.app();
+      final appName =
+          'owner_staff_provisioner_${DateTime.now().microsecondsSinceEpoch}';
+      secondaryApp = await Firebase.initializeApp(
+        name: appName,
+        options: primaryApp.options,
+      );
+      final secondaryAuth = FirebaseAuth.instanceFor(app: secondaryApp);
+      final credential = await secondaryAuth.createUserWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      final user = credential.user;
+      if (user != null && fullName.trim().isNotEmpty) {
+        await user.updateDisplayName(fullName.trim());
+        await user.reload();
+      }
+      final refreshed = secondaryAuth.currentUser ?? user;
+      final snapshot = AuthAccountSnapshot(
+        uid: refreshed?.uid ?? '',
+        email: (refreshed?.email ?? email).trim().toLowerCase(),
+        displayName: (refreshed?.displayName ?? fullName).trim(),
+        provider: AuthProviderType.emailPassword,
+      );
+      try {
+        await secondaryAuth.signOut();
+      } catch (_) {}
+      return snapshot;
+    } on FirebaseAuthException catch (e) {
+      throw _mapFirebaseAuthException(e);
+    } catch (e) {
+      throw AuthGatewayException(
+        AuthFailureCode.unknown,
+        'Gagal mendaftarkan akun petugas ke server: $e',
+      );
+    } finally {
+      if (secondaryApp != null) {
+        try {
+          await secondaryApp.delete();
+        } catch (_) {}
+      }
     }
   }
 

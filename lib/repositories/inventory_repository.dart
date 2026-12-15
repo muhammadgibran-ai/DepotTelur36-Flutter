@@ -4,13 +4,17 @@ import 'package:uuid/uuid.dart';
 
 import 'package:depot_telur_36/core/database/database_helper.dart';
 import 'package:depot_telur_36/core/utils/password_hasher.dart';
+import 'package:depot_telur_36/models/activity_log.dart';
+import 'package:depot_telur_36/models/auth_session.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/customer.dart';
+import 'package:depot_telur_36/models/dashboard_models.dart';
 import 'package:depot_telur_36/models/petugas.dart';
 import 'package:depot_telur_36/models/supplier.dart';
 import 'package:depot_telur_36/models/sync_status.dart';
 import 'package:depot_telur_36/models/transaksi.dart';
 import 'package:depot_telur_36/repositories/auth_repository.dart';
+import 'package:depot_telur_36/services/auth_gateway.dart';
 import 'package:depot_telur_36/services/barang_photo_service.dart';
 import 'package:depot_telur_36/services/sync_service.dart';
 
@@ -31,14 +35,35 @@ class InventoryRepository {
   InventoryRepository({
     DatabaseHelper? dbHelper,
     SyncService? syncService,
+    AuthGateway? authGateway,
     Uuid? uuid,
-  })  : _dbHelper = dbHelper ?? DatabaseHelper.instance,
-        syncService = syncService ?? SyncService(dbHelper: dbHelper),
-        _uuid = uuid ?? const Uuid();
+  }) : this._(
+         dbHelper: dbHelper ?? DatabaseHelper.instance,
+         syncService: syncService ?? SyncService(dbHelper: dbHelper),
+         authGateway: authGateway,
+         uuid: uuid ?? const Uuid(),
+       );
+
+  InventoryRepository._({
+    required this._dbHelper,
+    required this.syncService,
+    required this._authGateway,
+    required this._uuid,
+  });
 
   final DatabaseHelper _dbHelper;
   final SyncService syncService;
+  final AuthGateway? _authGateway;
   final Uuid _uuid;
+
+  AuthSession? _activeSession;
+
+  /// Menetapkan sesi pengguna aktif untuk atribusi otomatis pada Log Aktivitas
+  /// sekaligus menyelaraskan izin baca realtime `activity_logs` di SyncService.
+  void setActiveSession(AuthSession? session) {
+    _activeSession = session;
+    syncService.setCurrentUserRole(session?.role);
+  }
 
   /// Batas atas wajar harga satuan dan stok barang sesuai spesifikasi validasi sistem.
   static const double maxHargaSatuan = 1000000000;
@@ -77,6 +102,49 @@ class InventoryRepository {
       _dbHelper.getFakturById(idFaktur);
   Future<List<Nota>> getAllNota() => _dbHelper.getAllNota();
   Future<Nota?> getNotaById(int idNota) => _dbHelper.getNotaById(idNota);
+  Future<List<ActivityLog>> getAllActivityLogs({int? limit}) =>
+      _dbHelper.getAllActivityLogs(limit: limit);
+
+  Future<void> recordActivity({
+    required ActivityModule module,
+    required ActivityAction action,
+    required String entityLabel,
+    required String description,
+    String? entityId,
+    AuthSession? actor,
+    String? fallbackActorName,
+    String? fallbackActorRemoteId,
+    UserRole? fallbackActorRole,
+  }) async {
+    final effectiveActor = actor ?? _activeSession;
+    final actorName = effectiveActor?.displayName.trim().isNotEmpty == true
+        ? effectiveActor!.displayName.trim()
+        : (fallbackActorName?.trim().isNotEmpty == true
+            ? fallbackActorName!.trim()
+            : 'Sistem Internal');
+    final actorRemoteId = effectiveActor?.petugasRemoteId.isNotEmpty == true
+        ? effectiveActor!.petugasRemoteId
+        : (effectiveActor?.uid.isNotEmpty == true
+            ? effectiveActor!.uid
+            : (fallbackActorRemoteId ?? ''));
+    final actorRole = effectiveActor?.role ?? fallbackActorRole ?? UserRole.petugas;
+
+    await _dbHelper.insertActivityLog(
+      ActivityLog(
+        remoteId: _uuid.v4(),
+        actorRemoteId: actorRemoteId,
+        actorName: actorName,
+        actorRole: actorRole,
+        module: module,
+        action: action,
+        entityId: entityId,
+        entityLabel: entityLabel,
+        description: description,
+        createdAt: DateTime.now(),
+        syncStatus: SyncStatus.pending,
+      ),
+    );
+  }
 
   static final RegExp _isoDateRegex = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
@@ -336,8 +404,20 @@ class InventoryRepository {
       syncStatus: SyncStatus.pending,
       updatedAt: DateTime.now(),
     );
+    final isUpdate = identity.targetExisting != null;
     try {
       await _dbHelper.upsertBarang(barang);
+      await recordActivity(
+        module: ActivityModule.barang,
+        action: isUpdate
+            ? ActivityAction.updateBarang
+            : ActivityAction.createBarang,
+        entityId: barang.remoteId,
+        entityLabel: cleanNama,
+        description: isUpdate
+            ? 'Memperbarui barang "$cleanNama" (stok $stokBarang $cleanSatuan, harga ${formatRupiah(hargaSatuan)}).'
+            : 'Menambahkan barang baru "$cleanNama" (stok $stokBarang $cleanSatuan, harga ${formatRupiah(hargaSatuan)}).',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -353,7 +433,8 @@ class InventoryRepository {
     for (final entry in hargaById.entries) {
       _validatePrice(entry.value);
     }
-    final existingIds = (await _dbHelper.getAllBarang())
+    final allBarang = await _dbHelper.getAllBarang();
+    final existingIds = allBarang
         .map((b) => b.idBarang)
         .whereType<int>()
         .toSet();
@@ -366,6 +447,13 @@ class InventoryRepository {
     }
     try {
       await _dbHelper.updateBarangHargaBatch(hargaById);
+      await recordActivity(
+        module: ActivityModule.harga,
+        action: ActivityAction.updateHargaBatch,
+        entityLabel: '${hargaById.length} Barang',
+        description:
+            'Memperbarui harga jual satuan untuk ${hargaById.length} komoditas pada menu Atur Harga.',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -374,7 +462,23 @@ class InventoryRepository {
 
   Future<void> deleteBarang(int idBarang) async {
     try {
+      final allBarang = await _dbHelper.getAllBarang();
+      Barang? target;
+      for (final b in allBarang) {
+        if (b.idBarang == idBarang) {
+          target = b;
+          break;
+        }
+      }
       await _dbHelper.deleteBarang(idBarang);
+      await recordActivity(
+        module: ActivityModule.barang,
+        action: ActivityAction.deleteBarang,
+        entityId: target?.remoteId ?? '$idBarang',
+        entityLabel: target?.namaBarang ?? 'Barang #$idBarang',
+        description:
+            'Menghapus barang "${target?.namaBarang ?? '#$idBarang'}" dari master katalog.',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -428,8 +532,20 @@ class InventoryRepository {
       syncStatus: SyncStatus.pending,
       updatedAt: DateTime.now(),
     );
+    final isUpdate = identity.targetExisting != null;
     try {
       await _dbHelper.upsertSupplier(supplier);
+      await recordActivity(
+        module: ActivityModule.supplier,
+        action: isUpdate
+            ? ActivityAction.updateSupplier
+            : ActivityAction.createSupplier,
+        entityId: supplier.remoteId,
+        entityLabel: cleanNama,
+        description: isUpdate
+            ? 'Memperbarui data supplier "$cleanNama" ($cleanTelp).'
+            : 'Menambahkan supplier baru "$cleanNama" ($cleanTelp).',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -438,7 +554,23 @@ class InventoryRepository {
 
   Future<void> deleteSupplier(int idSupplier) async {
     try {
+      final allSuppliers = await _dbHelper.getAllSupplier();
+      Supplier? target;
+      for (final s in allSuppliers) {
+        if (s.idSupplier == idSupplier) {
+          target = s;
+          break;
+        }
+      }
       await _dbHelper.deleteSupplier(idSupplier);
+      await recordActivity(
+        module: ActivityModule.supplier,
+        action: ActivityAction.deleteSupplier,
+        entityId: target?.remoteId ?? '$idSupplier',
+        entityLabel: target?.namaSupplier ?? 'Supplier #$idSupplier',
+        description:
+            'Menghapus supplier "${target?.namaSupplier ?? '#$idSupplier'}" dari master data.',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -470,8 +602,20 @@ class InventoryRepository {
       syncStatus: SyncStatus.pending,
       updatedAt: DateTime.now(),
     );
+    final isUpdate = identity.targetExisting != null;
     try {
       await _dbHelper.upsertCustomer(customer);
+      await recordActivity(
+        module: ActivityModule.pelanggan,
+        action: isUpdate
+            ? ActivityAction.updateCustomer
+            : ActivityAction.createCustomer,
+        entityId: customer.remoteId,
+        entityLabel: cleanNama,
+        description: isUpdate
+            ? 'Memperbarui nama pelanggan "$cleanNama".'
+            : 'Menambahkan pelanggan baru "$cleanNama".',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -480,11 +624,75 @@ class InventoryRepository {
 
   Future<void> deleteCustomer(int idCustomer) async {
     try {
+      final allCustomers = await _dbHelper.getAllCustomer();
+      Customer? target;
+      for (final c in allCustomers) {
+        if (c.idCustomer == idCustomer) {
+          target = c;
+          break;
+        }
+      }
       await _dbHelper.deleteCustomer(idCustomer);
+      await recordActivity(
+        module: ActivityModule.pelanggan,
+        action: ActivityAction.deleteCustomer,
+        entityId: target?.remoteId ?? '$idCustomer',
+        entityLabel: target?.namaCustomer ?? 'Pelanggan #$idCustomer',
+        description:
+            'Menghapus pelanggan "${target?.namaCustomer ?? '#$idCustomer'}" dari master data.',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
     }
+  }
+
+  Future<String> sendStaffPasswordReset(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || !AuthRepository.isValidEmail(cleanEmail)) {
+      throw const MasterDataValidationException(
+        'Email akun petugas tidak valid untuk pengiriman reset password.',
+      );
+    }
+    final gateway = _authGateway;
+    if (gateway == null) {
+      throw const MasterDataValidationException(
+        'Layanan autentikasi server tidak tersedia pada mode offline.',
+      );
+    }
+    try {
+      await gateway.sendPasswordResetEmail(cleanEmail);
+      return cleanEmail;
+    } on AuthGatewayException catch (e) {
+      throw MasterDataValidationException(e.message);
+    }
+  }
+
+  String _generateUniqueLocalAccountId(
+    String email,
+    List<Petugas> existingList,
+    int? selfId,
+  ) {
+    final prefix = email.contains('@')
+        ? email.split('@').first.trim().toLowerCase()
+        : 'petugas';
+    final base = prefix.isNotEmpty ? prefix : 'petugas';
+    bool isTaken(String candidate) {
+      for (final p in existingList) {
+        if (selfId != null && p.idPetugas == selfId) continue;
+        if (p.accountId.trim().toLowerCase() == candidate.toLowerCase()) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (!isTaken(base)) return base;
+    for (var i = 2; i < 1000; i++) {
+      final candidate = '${base}_$i';
+      if (!isTaken(candidate)) return candidate;
+    }
+    return '${base}_${DateTime.now().millisecondsSinceEpoch}';
   }
 
   Future<void> savePetugas({
@@ -495,6 +703,8 @@ class InventoryRepository {
     String pin = '1234',
     String email = '',
     String accountId = '',
+    String? password,
+    bool provisionCloudAccount = false,
     String? activeUserRemoteId,
     bool requireEmail = false,
   }) async {
@@ -537,6 +747,7 @@ class InventoryRepository {
       entityLabel: 'Petugas',
     );
     final targetExisting = identity.targetExisting;
+    final isCreate = targetExisting == null;
 
     if (cleanEmail.isNotEmpty) {
       for (final existing in existingList) {
@@ -570,15 +781,59 @@ class InventoryRepository {
       }
     }
 
+    final cleanPassword = password ?? '';
+    if (isCreate && provisionCloudAccount) {
+      if (cleanEmail.isEmpty) {
+        throw const MasterDataValidationException(
+          'Email akun masuk wajib diisi untuk pendaftaran akun baru.',
+        );
+      }
+      final passErr = AuthRepository.validateNewPassword(cleanPassword);
+      if (passErr != null) {
+        throw MasterDataValidationException(passErr);
+      }
+    } else if (cleanPassword.isNotEmpty) {
+      final passErr = AuthRepository.validateNewPassword(cleanPassword);
+      if (passErr != null) {
+        throw MasterDataValidationException(passErr);
+      }
+    }
+
+    var resolvedRemoteId = identity.remoteId;
+    if (isCreate && provisionCloudAccount && _authGateway != null) {
+      try {
+        final provisioned = await _authGateway.provisionStaffAccount(
+          fullName: cleanNama,
+          email: cleanEmail,
+          password: cleanPassword,
+        );
+        if (provisioned.uid.trim().isNotEmpty) {
+          resolvedRemoteId = provisioned.uid.trim();
+        }
+      } on AuthGatewayException catch (e) {
+        throw MasterDataValidationException(e.message);
+      }
+    }
+
     final resolvedEmail =
         cleanEmail.isNotEmpty ? cleanEmail : (targetExisting?.email ?? '');
     final resolvedAccountId = accountId.trim().isNotEmpty
         ? accountId.trim()
-        : (targetExisting?.accountId ?? '');
+        : ((targetExisting?.accountId ?? '').isNotEmpty
+            ? targetExisting!.accountId
+            : (resolvedEmail.isNotEmpty
+                ? _generateUniqueLocalAccountId(
+                    resolvedEmail,
+                    existingList,
+                    targetExisting?.idPetugas,
+                  )
+                : ''));
     final existingHash = targetExisting?.passwordHash ?? '';
-    final resolvedPasswordHash = existingHash.isNotEmpty
-        ? existingHash
-        : PasswordHasher.hashPassword(cleanPin);
+    final resolvedPasswordHash = cleanPassword.isNotEmpty
+        ? PasswordHasher.hashPassword(cleanPassword)
+        : (existingHash.isNotEmpty
+            ? existingHash
+            : PasswordHasher.hashPassword(cleanPin));
 
     final petugas = Petugas(
       idPetugas: targetExisting?.idPetugas ?? idPetugas,
@@ -588,12 +843,23 @@ class InventoryRepository {
       email: resolvedEmail,
       accountId: resolvedAccountId,
       passwordHash: resolvedPasswordHash,
-      remoteId: identity.remoteId,
+      remoteId: resolvedRemoteId,
       syncStatus: SyncStatus.pending,
       updatedAt: DateTime.now(),
     );
     try {
       await _dbHelper.upsertPetugas(petugas);
+      await recordActivity(
+        module: ActivityModule.petugas,
+        action: isCreate
+            ? ActivityAction.createPetugas
+            : ActivityAction.updatePetugas,
+        entityId: petugas.remoteId,
+        entityLabel: cleanNama,
+        description: isCreate
+            ? 'Mendaftarkan akun ${role.label} baru "$cleanNama"${resolvedEmail.isNotEmpty ? ' ($resolvedEmail)' : ''}.'
+            : 'Memperbarui akun petugas "$cleanNama" (peran ${role.label}).',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -619,6 +885,14 @@ class InventoryRepository {
     }
     try {
       await _dbHelper.deletePetugas(id);
+      await recordActivity(
+        module: ActivityModule.petugas,
+        action: ActivityAction.deletePetugas,
+        entityId: target.remoteId,
+        entityLabel: target.namaPetugas,
+        description:
+            'Menghapus akun ${target.role.label} "${target.namaPetugas}" (${target.email}).',
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -822,6 +1096,17 @@ class InventoryRepository {
 
     try {
       final idFaktur = await _dbHelper.insertFakturTransaction(faktur, details);
+      await recordActivity(
+        module: ActivityModule.faktur,
+        action: ActivityAction.createFaktur,
+        entityId: faktur.remoteId,
+        entityLabel: cleanNoFaktur,
+        description:
+            'Mencatat Faktur $cleanNoFaktur dari ${supplier.namaSupplier} (${details.length} jenis barang, total ${formatRupiah(total)}).',
+        fallbackActorName: petugas.namaPetugas,
+        fallbackActorRemoteId: petugas.remoteId,
+        fallbackActorRole: petugas.role,
+      );
       await _afterLocalWrite();
       return idFaktur;
     } on StateError catch (e) {
@@ -831,85 +1116,63 @@ class InventoryRepository {
     }
   }
 
-  /// Memperbarui header dan rincian `faktur` masuk serta merekonsiliasi selisih
-  /// stok barang di SQLite lokal sebelum sinkronisasi Cloud.
-  Future<void> updateFaktur({
-    required Faktur existing,
-    required String noFaktur,
-    required String tanggalFaktur,
-    required Supplier supplier,
-    required Petugas petugas,
-    required List<({Barang barang, int quantity})> items,
+  String _validateArchiveReason(String raw) {
+    if (_multilineControlCharsRegex.hasMatch(raw)) {
+      throw const MasterDataValidationException(
+        'Alasan pengarsipan mengandung karakter yang tidak valid.',
+      );
+    }
+    final clean = normalizeText(raw);
+    if (clean.length < 5) {
+      throw const MasterDataValidationException(
+        'Alasan pengarsipan wajib diisi minimal 5 karakter.',
+      );
+    }
+    if (clean.length > 240) {
+      throw const MasterDataValidationException(
+        'Alasan pengarsipan maksimal 240 karakter.',
+      );
+    }
+    return clean;
+  }
+
+  /// Mengajukan pengarsipan `faktur` (Owner atau Petugas) untuk menunggu persetujuan Owner.
+  /// Stok dan laporan inti tidak berubah sampai Owner menyetujui.
+  Future<void> requestArchiveFaktur({
+    required Faktur faktur,
+    required String reason,
+    required AuthSession actor,
   }) async {
-    if (existing.idFaktur == null) {
+    final id = faktur.idFaktur;
+    if (id == null) {
       throw const MasterDataValidationException(
         'Faktur belum tersimpan di database lokal.',
       );
     }
-    final cleanNoFaktur = _validateNoFaktur(noFaktur);
-    final cleanTanggal = _validateTransactionDate(
-      tanggalFaktur,
-      'Tanggal faktur',
-    );
-    if (supplier.idSupplier == null || petugas.idPetugas == null) {
-      throw const MasterDataValidationException(
-        'Supplier dan Petugas harus tersimpan di database.',
-      );
-    }
-    await _assertUniqueNoFaktur(
-      cleanNoFaktur,
-      excludeIdFaktur: existing.idFaktur,
-    );
-    final historicalDetails = existing.details.isNotEmpty
-        ? existing.details
-        : ((await _dbHelper.getFakturById(existing.idFaktur!))?.details ??
-            const <DetailFaktur>[]);
-    final historicalByBarangId = <int, DetailFaktur>{
-      for (final d in historicalDetails) d.idBarang: d,
-    };
-
-    final details = _buildValidatedDetails<DetailFaktur>(
-      items: items
-          .map((e) => (barang: e.barang, qty: e.quantity))
-          .toList(growable: false),
-      docName: 'faktur',
-      builder: (barang, qty, subtotal) {
-        final prev = historicalByBarangId[barang.idBarang!];
-        final preservedSubtotal = prev == null
-            ? subtotal
-            : (qty == prev.quantity
-                ? prev.jumlah
-                : prev.hargaSatuanSnapshot * qty);
-        return DetailFaktur(
-          idFaktur: existing.idFaktur,
-          idBarang: barang.idBarang!,
-          jumlah: preservedSubtotal,
-          quantity: qty,
-          barangRemoteId: barang.remoteId,
-          namaBarang: barang.namaBarang,
-          satuan: barang.satuan,
-        );
-      },
-    );
-
-    final total = Faktur.hitungTotal(details);
-    _assertFiniteTotal(total, 'faktur');
-
-    final updated = existing.copyWith(
-      noFaktur: cleanNoFaktur,
-      tanggalFaktur: cleanTanggal,
-      total: total,
-      idSupplier: supplier.idSupplier!,
-      idPetugas: petugas.idPetugas!,
-      supplierRemoteId: supplier.remoteId,
-      petugasRemoteId: petugas.remoteId,
-      syncStatus: SyncStatus.pending,
-      updatedAt: DateTime.now(),
-      details: details,
-    );
+    final cleanReason = _validateArchiveReason(reason);
+    final actorName = actor.displayName.trim().isNotEmpty
+        ? actor.displayName.trim()
+        : actor.email;
+    final actorId = actor.petugasRemoteId.isNotEmpty
+        ? actor.petugasRemoteId
+        : actor.uid;
 
     try {
-      await _dbHelper.updateFakturTransaction(updated, details);
+      await _dbHelper.requestArchiveFakturTransaction(
+        idFaktur: id,
+        requestedBy: actorName,
+        requestedById: actorId,
+        reason: cleanReason,
+      );
+      await recordActivity(
+        module: ActivityModule.faktur,
+        action: ActivityAction.requestArchiveFaktur,
+        entityId: faktur.remoteId,
+        entityLabel: faktur.noFaktur,
+        description:
+            'Mengajukan pengarsipan Faktur ${faktur.noFaktur} (${formatRupiah(faktur.total)}) untuk menunggu persetujuan Owner. Alasan: $cleanReason',
+        actor: actor,
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -918,10 +1181,106 @@ class InventoryRepository {
     }
   }
 
-  /// Menghapus `faktur` beserta `detail_faktur` dan membalikkan stok barang masuk.
-  Future<void> deleteFaktur(int idFaktur) async {
+  /// Menyetujui pengajuan arsip atau mengarsipkan langsung `faktur` (khusus Owner).
+  /// Bersifat permanen satu arah, membalikkan stok barang masuk secara atomik,
+  /// dan mengecualikan faktur dari seluruh laporan inti.
+  Future<void> approveArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async {
+    if (!actor.isOwner) {
+      throw const MasterDataValidationException(
+        'Akses ditolak: hanya Owner yang dapat menyetujui atau mengarsipkan langsung Faktur.',
+      );
+    }
+    final id = faktur.idFaktur;
+    if (id == null) {
+      throw const MasterDataValidationException(
+        'Faktur belum tersimpan di database lokal.',
+      );
+    }
+    final effectiveReason = directArchive
+        ? _validateArchiveReason(reasonOverride ?? faktur.archiveReason ?? '')
+        : (reasonOverride?.trim().isNotEmpty == true
+            ? _validateArchiveReason(reasonOverride!)
+            : null);
+    final actorName = actor.displayName.trim().isNotEmpty
+        ? actor.displayName.trim()
+        : actor.email;
+    final actorId = actor.petugasRemoteId.isNotEmpty
+        ? actor.petugasRemoteId
+        : actor.uid;
+
     try {
-      await _dbHelper.deleteFakturTransaction(idFaktur);
+      await _dbHelper.approveArchiveFakturTransaction(
+        idFaktur: id,
+        approvedBy: actorName,
+        approvedById: actorId,
+        reasonOverride: effectiveReason,
+        decisionNote: decisionNote,
+        directArchive: directArchive,
+      );
+      final finalReason = effectiveReason ?? faktur.archiveReason ?? '-';
+      await recordActivity(
+        module: ActivityModule.faktur,
+        action: directArchive
+            ? ActivityAction.archiveFaktur
+            : ActivityAction.approveArchiveFaktur,
+        entityId: faktur.remoteId,
+        entityLabel: faktur.noFaktur,
+        description: directArchive
+            ? 'Mengarsipkan Faktur ${faktur.noFaktur} (${formatRupiah(faktur.total)}) secara langsung; stok masuk dikurangi kembali. Alasan: $finalReason'
+            : 'Menyetujui pengajuan arsip Faktur ${faktur.noFaktur} (${formatRupiah(faktur.total)}); stok masuk dikurangi kembali. Alasan: $finalReason',
+        actor: actor,
+      );
+      await _afterLocalWrite();
+    } on StateError catch (e) {
+      throw MasterDataValidationException(e.message);
+    } on ArgumentError catch (e) {
+      throw MasterDataValidationException(e.message.toString());
+    }
+  }
+
+  /// Menolak pengajuan arsip `faktur` (khusus Owner); faktur tetap aktif dan stok tidak berubah.
+  Future<void> rejectArchiveFaktur({
+    required Faktur faktur,
+    required AuthSession actor,
+    String? decisionNote,
+  }) async {
+    if (!actor.isOwner) {
+      throw const MasterDataValidationException(
+        'Akses ditolak: hanya Owner yang dapat menolak pengajuan arsip Faktur.',
+      );
+    }
+    final id = faktur.idFaktur;
+    if (id == null) {
+      throw const MasterDataValidationException(
+        'Faktur belum tersimpan di database lokal.',
+      );
+    }
+    final actorName = actor.displayName.trim().isNotEmpty
+        ? actor.displayName.trim()
+        : actor.email;
+    final cleanNote = decisionNote?.trim();
+
+    try {
+      await _dbHelper.rejectArchiveFakturTransaction(
+        idFaktur: id,
+        rejectedBy: actorName,
+        decisionNote: cleanNote,
+      );
+      await recordActivity(
+        module: ActivityModule.faktur,
+        action: ActivityAction.rejectArchiveFaktur,
+        entityId: faktur.remoteId,
+        entityLabel: faktur.noFaktur,
+        description:
+            'Menolak pengajuan arsip Faktur ${faktur.noFaktur}; transaksi tetap aktif.${cleanNote != null && cleanNote.isNotEmpty ? ' Catatan: $cleanNote' : ''}',
+        actor: actor,
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -975,6 +1334,17 @@ class InventoryRepository {
 
     try {
       final idNota = await _dbHelper.insertNotaTransaction(nota, details);
+      await recordActivity(
+        module: ActivityModule.nota,
+        action: ActivityAction.createNota,
+        entityId: nota.remoteId,
+        entityLabel: 'Nota #$idNota',
+        description:
+            'Membuat Nota #$idNota untuk ${customer.namaCustomer} (${details.length} jenis barang, total ${formatRupiah(total)}).',
+        fallbackActorName: petugas.namaPetugas,
+        fallbackActorRemoteId: petugas.remoteId,
+        fallbackActorRole: petugas.role,
+      );
       await _afterLocalWrite();
       return idNota;
     } on StateError catch (e) {
@@ -984,75 +1354,43 @@ class InventoryRepository {
     }
   }
 
-  /// Memperbarui header & detail `nota` kasir serta mengembalikan stok lama
-  /// sebelum memotong stok baru secara atomik.
-  Future<void> updateNota({
-    required Nota existing,
-    required String tanggalNota,
-    required Customer customer,
-    required Petugas petugas,
-    required List<({Barang barang, int banyaknya})> items,
+  /// Mengajukan pengarsipan `nota` (Owner atau Petugas) untuk menunggu persetujuan Owner.
+  /// Stok dan laporan omzet tidak berubah sampai Owner menyetujui.
+  Future<void> requestArchiveNota({
+    required Nota nota,
+    required String reason,
+    required AuthSession actor,
   }) async {
-    if (existing.idNota == null) {
+    final id = nota.idNota;
+    if (id == null) {
       throw const MasterDataValidationException(
         'Nota belum tersimpan di database lokal.',
       );
     }
-    final cleanTanggal = _validateTransactionDate(tanggalNota, 'Tanggal nota');
-    if (customer.idCustomer == null || petugas.idPetugas == null) {
-      throw const MasterDataValidationException(
-        'Customer dan Petugas harus tersimpan di database.',
-      );
-    }
-    final historicalDetails = existing.details.isNotEmpty
-        ? existing.details
-        : ((await _dbHelper.getNotaById(existing.idNota!))?.details ??
-            const <DetailNota>[]);
-    final historicalByBarangId = <int, DetailNota>{
-      for (final d in historicalDetails) d.idBarang: d,
-    };
-
-    final details = _buildValidatedDetails<DetailNota>(
-      items: items
-          .map((e) => (barang: e.barang, qty: e.banyaknya))
-          .toList(growable: false),
-      docName: 'nota',
-      builder: (barang, qty, subtotal) {
-        final prev = historicalByBarangId[barang.idBarang!];
-        final preservedSubtotal = prev == null
-            ? subtotal
-            : (qty == prev.banyaknya
-                ? prev.jumlah
-                : prev.hargaSatuanSnapshot * qty);
-        return DetailNota(
-          idNota: existing.idNota,
-          idBarang: barang.idBarang!,
-          jumlah: preservedSubtotal,
-          banyaknya: qty,
-          barangRemoteId: barang.remoteId,
-          namaBarang: barang.namaBarang,
-          satuan: barang.satuan,
-        );
-      },
-    );
-
-    final total = Nota.hitungTotal(details);
-    _assertFiniteTotal(total, 'nota');
-
-    final updated = existing.copyWith(
-      tanggalNota: cleanTanggal,
-      total: total,
-      idPetugas: petugas.idPetugas!,
-      idCustomer: customer.idCustomer!,
-      petugasRemoteId: petugas.remoteId,
-      customerRemoteId: customer.remoteId,
-      syncStatus: SyncStatus.pending,
-      updatedAt: DateTime.now(),
-      details: details,
-    );
+    final cleanReason = _validateArchiveReason(reason);
+    final actorName = actor.displayName.trim().isNotEmpty
+        ? actor.displayName.trim()
+        : actor.email;
+    final actorId = actor.petugasRemoteId.isNotEmpty
+        ? actor.petugasRemoteId
+        : actor.uid;
 
     try {
-      await _dbHelper.updateNotaTransaction(updated, details);
+      await _dbHelper.requestArchiveNotaTransaction(
+        idNota: id,
+        requestedBy: actorName,
+        requestedById: actorId,
+        reason: cleanReason,
+      );
+      await recordActivity(
+        module: ActivityModule.nota,
+        action: ActivityAction.requestArchiveNota,
+        entityId: nota.remoteId,
+        entityLabel: 'Nota #$id',
+        description:
+            'Mengajukan pengarsipan Nota #$id (${formatRupiah(nota.total)}) untuk menunggu persetujuan Owner. Alasan: $cleanReason',
+        actor: actor,
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);
@@ -1061,10 +1399,106 @@ class InventoryRepository {
     }
   }
 
-  /// Menghapus `nota` beserta `detail_nota` dan mengembalikan stok barang terjual.
-  Future<void> deleteNota(int idNota) async {
+  /// Menyetujui pengajuan arsip atau mengarsipkan langsung `nota` (khusus Owner).
+  /// Bersifat permanen satu arah, mengembalikan stok barang terjual secara atomik,
+  /// dan mengecualikan nota dari rekap omzet serta laporan inti.
+  Future<void> approveArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async {
+    if (!actor.isOwner) {
+      throw const MasterDataValidationException(
+        'Akses ditolak: hanya Owner yang dapat menyetujui atau mengarsipkan langsung Nota.',
+      );
+    }
+    final id = nota.idNota;
+    if (id == null) {
+      throw const MasterDataValidationException(
+        'Nota belum tersimpan di database lokal.',
+      );
+    }
+    final effectiveReason = directArchive
+        ? _validateArchiveReason(reasonOverride ?? nota.archiveReason ?? '')
+        : (reasonOverride?.trim().isNotEmpty == true
+            ? _validateArchiveReason(reasonOverride!)
+            : null);
+    final actorName = actor.displayName.trim().isNotEmpty
+        ? actor.displayName.trim()
+        : actor.email;
+    final actorId = actor.petugasRemoteId.isNotEmpty
+        ? actor.petugasRemoteId
+        : actor.uid;
+
     try {
-      await _dbHelper.deleteNotaTransaction(idNota);
+      await _dbHelper.approveArchiveNotaTransaction(
+        idNota: id,
+        approvedBy: actorName,
+        approvedById: actorId,
+        reasonOverride: effectiveReason,
+        decisionNote: decisionNote,
+        directArchive: directArchive,
+      );
+      final finalReason = effectiveReason ?? nota.archiveReason ?? '-';
+      await recordActivity(
+        module: ActivityModule.nota,
+        action: directArchive
+            ? ActivityAction.archiveNota
+            : ActivityAction.approveArchiveNota,
+        entityId: nota.remoteId,
+        entityLabel: 'Nota #$id',
+        description: directArchive
+            ? 'Mengarsipkan Nota #$id (${formatRupiah(nota.total)}) secara langsung; stok terjual dikembalikan dan dikeluarkan dari omzet. Alasan: $finalReason'
+            : 'Menyetujui pengajuan arsip Nota #$id (${formatRupiah(nota.total)}); stok terjual dikembalikan dan dikeluarkan dari omzet. Alasan: $finalReason',
+        actor: actor,
+      );
+      await _afterLocalWrite();
+    } on StateError catch (e) {
+      throw MasterDataValidationException(e.message);
+    } on ArgumentError catch (e) {
+      throw MasterDataValidationException(e.message.toString());
+    }
+  }
+
+  /// Menolak pengajuan arsip `nota` (khusus Owner); nota tetap aktif dan stok tidak berubah.
+  Future<void> rejectArchiveNota({
+    required Nota nota,
+    required AuthSession actor,
+    String? decisionNote,
+  }) async {
+    if (!actor.isOwner) {
+      throw const MasterDataValidationException(
+        'Akses ditolak: hanya Owner yang dapat menolak pengajuan arsip Nota.',
+      );
+    }
+    final id = nota.idNota;
+    if (id == null) {
+      throw const MasterDataValidationException(
+        'Nota belum tersimpan di database lokal.',
+      );
+    }
+    final actorName = actor.displayName.trim().isNotEmpty
+        ? actor.displayName.trim()
+        : actor.email;
+    final cleanNote = decisionNote?.trim();
+
+    try {
+      await _dbHelper.rejectArchiveNotaTransaction(
+        idNota: id,
+        rejectedBy: actorName,
+        decisionNote: cleanNote,
+      );
+      await recordActivity(
+        module: ActivityModule.nota,
+        action: ActivityAction.rejectArchiveNota,
+        entityId: nota.remoteId,
+        entityLabel: 'Nota #$id',
+        description:
+            'Menolak pengajuan arsip Nota #$id; transaksi tetap aktif.${cleanNote != null && cleanNote.isNotEmpty ? ' Catatan: $cleanNote' : ''}',
+        actor: actor,
+      );
       await _afterLocalWrite();
     } on StateError catch (e) {
       throw MasterDataValidationException(e.message);

@@ -22,24 +22,24 @@ Future<void> runGoogleSignIn(
   }
 }
 
-/// Kerangka layout bersama untuk halaman `03 Sign In` dan `04 Sign Up`:
+/// Kerangka layout halaman autentikasi internal (`03 Sign In`):
 /// header kuning melengkung di bagian atas dan lembar putih aman-keyboard di bawah.
 class AuthFormShell extends StatefulWidget {
   const AuthFormShell({
     super.key,
     required this.title,
     required this.subtitle,
-    required this.topActionLabel,
-    required this.onTopActionPressed,
     required this.child,
+    this.topActionLabel,
+    this.onTopActionPressed,
     this.onBackPressed,
     this.canNavigateBack = true,
   });
 
   final String title;
   final String subtitle;
-  final String topActionLabel;
-  final VoidCallback onTopActionPressed;
+  final String? topActionLabel;
+  final VoidCallback? onTopActionPressed;
   final VoidCallback? onBackPressed;
   final bool canNavigateBack;
   final Widget child;
@@ -159,44 +159,46 @@ class _AuthFormShellState extends State<AuthFormShell>
                                           .withValues(alpha: 0.08),
                                     ),
                                   ),
-                                  Semantics(
-                                    button: true,
-                                    label: 'Pindah ke ${widget.topActionLabel}',
-                                    child: InkWell(
-                                      onTap: () {
-                                        HapticFeedback.selectionClick();
-                                        widget.onTopActionPressed();
-                                      },
-                                      borderRadius: BorderRadius.circular(
-                                        AppTokens.pillRadius,
-                                      ),
-                                      overlayColor: WidgetStatePropertyAll(
-                                        AppColors.ink.withValues(alpha: 0.08),
-                                      ),
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          minWidth: 48,
-                                          minHeight: 48,
+                                  if (widget.topActionLabel != null &&
+                                      widget.onTopActionPressed != null)
+                                    Semantics(
+                                      button: true,
+                                      label: 'Pindah ke ${widget.topActionLabel}',
+                                      child: InkWell(
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          widget.onTopActionPressed!();
+                                        },
+                                        borderRadius: BorderRadius.circular(
+                                          AppTokens.pillRadius,
                                         ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                            vertical: 12,
+                                        overlayColor: WidgetStatePropertyAll(
+                                          AppColors.ink.withValues(alpha: 0.08),
+                                        ),
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            minWidth: 48,
+                                            minHeight: 48,
                                           ),
-                                          child: Center(
-                                            child: Text(
-                                              widget.topActionLabel,
-                                              style: AppTypography.body(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w700,
-                                                color: AppColors.ink,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 12,
+                                            ),
+                                            child: Center(
+                                              child: Text(
+                                                widget.topActionLabel!,
+                                                style: AppTypography.body(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: AppColors.ink,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
                                 ],
                               ),
                               const SizedBox(height: 8),

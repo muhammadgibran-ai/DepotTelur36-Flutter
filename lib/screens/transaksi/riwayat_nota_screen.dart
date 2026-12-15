@@ -153,6 +153,25 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                       },
                     ),
                     const SizedBox(height: 10),
+                    TransactionFilterChipBar<TransactionArchiveFilter>(
+                      options: [
+                        (
+                          value: TransactionArchiveFilter.aktif,
+                          label: 'Aktif (${vm.activeNotaCount})',
+                        ),
+                        (
+                          value: TransactionArchiveFilter.menungguPersetujuan,
+                          label: 'Menunggu ACC (${vm.pendingArchiveNotaCount})',
+                        ),
+                        (
+                          value: TransactionArchiveFilter.arsip,
+                          label: 'Arsip (${vm.archivedNotaCount})',
+                        ),
+                      ],
+                      selectedValue: vm.notaArchiveFilter,
+                      onSelected: vm.setNotaArchiveFilter,
+                    ),
+                    const SizedBox(height: 6),
                     TransactionFilterChipBar<NotaHistoryDateFilter>(
                       options: [
                         for (final f in NotaHistoryDateFilter.values)
@@ -195,7 +214,14 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Belum ada riwayat nota',
+                              switch (vm.notaArchiveFilter) {
+                                TransactionArchiveFilter.aktif =>
+                                  'Belum ada nota aktif',
+                                TransactionArchiveFilter.menungguPersetujuan =>
+                                  'Tidak ada pengajuan arsip nota',
+                                TransactionArchiveFilter.arsip =>
+                                  'Belum ada nota yang diarsipkan',
+                              },
                               style: AppTypography.heading(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -203,7 +229,14 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Transaksi kasir yang tercatat akan tampil di daftar ini secara langsung.',
+                              switch (vm.notaArchiveFilter) {
+                                TransactionArchiveFilter.aktif =>
+                                  'Transaksi kasir yang tercatat akan tampil di daftar ini secara langsung.',
+                                TransactionArchiveFilter.menungguPersetujuan =>
+                                  'Pengajuan pengarsipan dari petugas yang menunggu keputusan Owner akan muncul di sini.',
+                                TransactionArchiveFilter.arsip =>
+                                  'Nota yang telah diarsipkan permanen tersimpan di sini sebagai bukti audit tanpa memengaruhi omzet.',
+                              },
                               textAlign: TextAlign.center,
                               style: AppTypography.body(
                                 fontSize: 12.5,
@@ -226,6 +259,14 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                                 (nota.namaPetugas ?? '').trim().isNotEmpty
                                     ? nota.namaPetugas!
                                     : 'Kasir';
+                            String? archiveHint;
+                            if (nota.isPendingArchive) {
+                              archiveHint =
+                                  'Diajukan oleh ${nota.archiveRequestedBy ?? 'Petugas'}: ${nota.archiveReason ?? '-'}';
+                            } else if (nota.isArchived) {
+                              archiveHint =
+                                  'Diarsipkan oleh ${nota.archivedBy ?? 'Owner'} · ${nota.archiveReason ?? '-'}';
+                            }
                             return TransactionHistoryCard(
                               cardKey: ValueKey('nota_card_${nota.idNota}'),
                               title:
@@ -245,6 +286,8 @@ class _RiwayatNotaViewState extends State<RiwayatNotaView> {
                               ),
                               totalAmount: nota.total,
                               syncStatus: nota.syncStatus,
+                              archiveStatus: nota.archiveStatus,
+                              archiveHintText: archiveHint,
                               onTap: () => _openDetail(i),
                             );
                           },

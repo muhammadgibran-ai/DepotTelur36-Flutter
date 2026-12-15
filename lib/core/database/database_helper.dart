@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'package:depot_telur_36/models/activity_log.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/customer.dart';
 import 'package:depot_telur_36/models/petugas.dart';
@@ -29,7 +30,7 @@ class DatabaseHelper {
   DatabaseHelper.forTesting({required this.customDbPath});
 
   static const String databaseName = 'depottelur36.db';
-  static const int databaseVersion = 5;
+  static const int databaseVersion = 6;
 
   String? customDbPath;
   Database? _database;
@@ -95,6 +96,84 @@ class DatabaseHelper {
     if (oldVersion < 5) {
       await _addBarangPhotoColumnsIfMissing(db);
     }
+    if (oldVersion < 6) {
+      if (await _addTransactionArchiveColumnsIfMissing(db, 'faktur')) {
+        await db.execute(
+          "UPDATE faktur SET cloud_stock_state = 1 WHERE sync_status = 'SYNCED' AND cloud_stock_state = 0",
+        );
+      }
+      if (await _addTransactionArchiveColumnsIfMissing(db, 'nota')) {
+        await db.execute(
+          "UPDATE nota SET cloud_stock_state = 1 WHERE sync_status = 'SYNCED' AND cloud_stock_state = 0",
+        );
+      }
+      await _createActivityLogsTable(db);
+    }
+  }
+
+  Future<bool> _addTransactionArchiveColumnsIfMissing(
+    DatabaseExecutor db,
+    String table,
+  ) async {
+    final tableExists = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+      [table],
+    );
+    if (tableExists.isEmpty) return false;
+    final tableInfo = await db.rawQuery('PRAGMA table_info($table)');
+    final existingColumns = tableInfo
+        .map((row) => (row['name'] as String?)?.toLowerCase())
+        .whereType<String>()
+        .toSet();
+
+    Future<void> addIfMissing(String col, String definition) async {
+      if (!existingColumns.contains(col)) {
+        await db.execute('ALTER TABLE $table ADD COLUMN $col $definition');
+      }
+    }
+
+    await addIfMissing('archive_status', "TEXT NOT NULL DEFAULT 'ACTIVE'");
+    await addIfMissing('is_archived', 'INTEGER NOT NULL DEFAULT 0');
+    await addIfMissing('archive_requested_by', 'TEXT');
+    await addIfMissing('archive_requested_by_id', 'TEXT');
+    await addIfMissing('archive_requested_at', 'TEXT');
+    await addIfMissing('archive_reason', 'TEXT');
+    await addIfMissing('archived_by', 'TEXT');
+    await addIfMissing('archived_by_id', 'TEXT');
+    await addIfMissing('archived_at', 'TEXT');
+    await addIfMissing('archive_decision_note', 'TEXT');
+    await addIfMissing('archive_rejected_by', 'TEXT');
+    await addIfMissing('archive_rejected_at', 'TEXT');
+    await addIfMissing('cloud_stock_state', 'INTEGER NOT NULL DEFAULT 0');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_${table}_archive ON $table(archive_status)',
+    );
+    return true;
+  }
+
+  Future<void> _createActivityLogsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS activity_logs (
+        id_log INTEGER PRIMARY KEY AUTOINCREMENT,
+        remote_id TEXT NOT NULL UNIQUE,
+        actor_remote_id TEXT NOT NULL DEFAULT '',
+        actor_name TEXT NOT NULL,
+        actor_role TEXT NOT NULL DEFAULT 'PETUGAS',
+        module TEXT NOT NULL,
+        action TEXT NOT NULL,
+        entity_id TEXT,
+        entity_label TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        sync_status TEXT NOT NULL DEFAULT 'PENDING'
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON activity_logs(created_at DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_activity_logs_sync ON activity_logs(sync_status)',
+    );
   }
 
   Future<void> _addBarangPhotoColumnsIfMissing(DatabaseExecutor db) async {
@@ -205,6 +284,19 @@ class DatabaseHelper {
         petugas_remote_id TEXT,
         sync_status TEXT NOT NULL DEFAULT 'PENDING',
         updated_at TEXT NOT NULL,
+        archive_status TEXT NOT NULL DEFAULT 'ACTIVE',
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        archive_requested_by TEXT,
+        archive_requested_by_id TEXT,
+        archive_requested_at TEXT,
+        archive_reason TEXT,
+        archived_by TEXT,
+        archived_by_id TEXT,
+        archived_at TEXT,
+        archive_decision_note TEXT,
+        archive_rejected_by TEXT,
+        archive_rejected_at TEXT,
+        cloud_stock_state INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY (id_supplier) REFERENCES supplier (id_supplier) ON UPDATE CASCADE ON DELETE RESTRICT,
         FOREIGN KEY (id_petugas) REFERENCES petugas (id_petugas) ON UPDATE CASCADE ON DELETE RESTRICT
       )
@@ -237,6 +329,19 @@ class DatabaseHelper {
         customer_remote_id TEXT,
         sync_status TEXT NOT NULL DEFAULT 'PENDING',
         updated_at TEXT NOT NULL,
+        archive_status TEXT NOT NULL DEFAULT 'ACTIVE',
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        archive_requested_by TEXT,
+        archive_requested_by_id TEXT,
+        archive_requested_at TEXT,
+        archive_reason TEXT,
+        archived_by TEXT,
+        archived_by_id TEXT,
+        archived_at TEXT,
+        archive_decision_note TEXT,
+        archive_rejected_by TEXT,
+        archive_rejected_at TEXT,
+        cloud_stock_state INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY (id_petugas) REFERENCES petugas (id_petugas) ON UPDATE CASCADE ON DELETE RESTRICT,
         FOREIGN KEY (id_customer) REFERENCES customer (id_customer) ON UPDATE CASCADE ON DELETE RESTRICT
       )
@@ -265,8 +370,11 @@ class DatabaseHelper {
     await db.execute('CREATE INDEX idx_petugas_account_id ON petugas(account_id)');
     await db.execute('CREATE INDEX idx_faktur_sync ON faktur(sync_status)');
     await db.execute('CREATE INDEX idx_nota_sync ON nota(sync_status)');
+    await db.execute('CREATE INDEX idx_faktur_archive ON faktur(archive_status)');
+    await db.execute('CREATE INDEX idx_nota_archive ON nota(archive_status)');
 
     await _createPendingDeletesTable(db);
+    await _createActivityLogsTable(db);
 
     await _seedInitialData(db);
   }
@@ -376,6 +484,7 @@ class DatabaseHelper {
       'barang',
       'faktur',
       'nota',
+      'activity_logs',
     ];
     var total = 0;
     for (final table in tables) {
@@ -1105,142 +1214,196 @@ class DatabaseHelper {
     });
   }
 
-  /// Memperbarui header & detail `faktur` secara atomik dengan rekonsiliasi
-  /// selisih stok barang masuk serta penandaan sinkronisasi Cloud.
-  Future<void> updateFakturTransaction(
-    Faktur updated,
-    List<DetailFaktur> details,
-  ) async {
-    final idFaktur = updated.idFaktur;
-    if (idFaktur == null) {
-      throw ArgumentError('ID faktur wajib diisi untuk pembaruan.');
+  /// Mengajukan pengarsipan `faktur` (Segregation of Duties: status menjadi
+  /// `PENDING_APPROVAL`, stok dan laporan inti belum berubah sampai disetujui Owner).
+  Future<void> requestArchiveFakturTransaction({
+    required int idFaktur,
+    required String requestedBy,
+    required String requestedById,
+    required String reason,
+  }) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      throw ArgumentError('Alasan pengarsipan wajib diisi minimal 5 karakter.');
     }
-    if (details.isEmpty) {
-      throw ArgumentError('Detail faktur tidak boleh kosong.');
-    }
-    _assertUniqueDetailBarangIds(details.map((e) => e.idBarang), 'faktur');
-    _assertValidTransactionAmounts(
-      docName: 'faktur',
-      total: updated.total,
-      items: details.map((e) => (qty: e.quantity, jumlah: e.jumlah)),
-      emptyQtyMessage: 'Quantity barang masuk harus lebih dari 0.',
-    );
-
-    final db = await database;
-    await db.transaction((txn) async {
-      final existingRows = await txn.query(
-        'faktur',
-        where: 'id_faktur = ?',
-        whereArgs: [idFaktur],
-        limit: 1,
-      );
-      if (existingRows.isEmpty) {
-        throw StateError('Faktur tidak ditemukan atau sudah dihapus.');
-      }
-      final existingRemoteId =
-          (existingRows.first['remote_id'] as String?) ?? updated.remoteId;
-
-      await _assertRowExists(
-        txn,
-        table: 'supplier',
-        idColumn: 'id_supplier',
-        id: updated.idSupplier,
-        entityLabel: 'Supplier',
-      );
-      await _assertRowExists(
-        txn,
-        table: 'petugas',
-        idColumn: 'id_petugas',
-        id: updated.idPetugas,
-        entityLabel: 'Petugas',
-      );
-
-      final oldDetailRows = await txn.query(
-        'detail_faktur',
-        where: 'id_faktur = ?',
-        whereArgs: [idFaktur],
-      );
-      final stockDeltas = <int, int>{};
-      for (final row in oldDetailRows) {
-        final idBarang = (row['id_barang'] as num).toInt();
-        final oldQty = (row['quantity'] as num).toInt();
-        stockDeltas[idBarang] = (stockDeltas[idBarang] ?? 0) - oldQty;
-      }
-      for (final item in details) {
-        stockDeltas[item.idBarang] =
-            (stockDeltas[item.idBarang] ?? 0) + item.quantity;
-      }
-
-      final updatedIso = updated.updatedAt.toIso8601String();
-      await _applyStockDeltas(
-        txn,
-        stockDeltas,
-        updatedAtIso: updatedIso,
-        markBarangPending: true,
-      );
-
-      final normalized = updated.copyWith(
-        idFaktur: idFaktur,
-        remoteId: existingRemoteId,
-        syncStatus: SyncStatus.pending,
-      );
-      await txn.update(
-        'faktur',
-        normalized.toMap(),
-        where: 'id_faktur = ?',
-        whereArgs: [idFaktur],
-      );
-      await txn.delete(
-        'detail_faktur',
-        where: 'id_faktur = ?',
-        whereArgs: [idFaktur],
-      );
-      for (final item in details) {
-        await txn.insert(
-          'detail_faktur',
-          item.copyWith(idFaktur: idFaktur).toMap(),
-        );
-      }
-    });
-  }
-
-  /// Menghapus `faktur` beserta detailnya secara atomik dan membalikkan
-  /// penambahan stok barang jika stok gudang masih mencukupi.
-  Future<void> deleteFakturTransaction(int idFaktur) async {
     final db = await database;
     await db.transaction((txn) async {
       final rows = await txn.query(
         'faktur',
-        columns: ['remote_id'],
+        columns: ['archive_status', 'is_archived'],
         where: 'id_faktur = ?',
         whereArgs: [idFaktur],
         limit: 1,
       );
       if (rows.isEmpty) {
-        throw StateError('Faktur tidak ditemukan atau sudah dihapus.');
+        throw StateError('Faktur tidak ditemukan.');
       }
-      final remoteId = (rows.first['remote_id'] as String?) ?? '';
+      final status = TransactionArchiveStatus.fromString(
+        rows.first['archive_status'] as String?,
+        fallbackIsArchived: ((rows.first['is_archived'] as num?)?.toInt() ?? 0) != 0,
+      );
+      if (status == TransactionArchiveStatus.archived) {
+        throw StateError('Faktur sudah diarsipkan secara permanen.');
+      }
+      if (status == TransactionArchiveStatus.pendingApproval) {
+        throw StateError('Pengajuan arsip faktur ini sedang menunggu persetujuan Owner.');
+      }
+
+      final nowIso = DateTime.now().toIso8601String();
+      await txn.update(
+        'faktur',
+        {
+          'archive_status': TransactionArchiveStatus.pendingApproval.value,
+          'is_archived': 0,
+          'archive_requested_by': requestedBy.trim(),
+          'archive_requested_by_id': requestedById.trim(),
+          'archive_requested_at': nowIso,
+          'archive_reason': cleanReason,
+          'sync_status': SyncStatus.pending.value,
+          'updated_at': nowIso,
+        },
+        where: 'id_faktur = ?',
+        whereArgs: [idFaktur],
+      );
+    });
+  }
+
+  /// Menyetujui pengajuan arsip atau mengarsipkan langsung `faktur` (khusus Owner).
+  /// Mengubah status menjadi `ARCHIVED` secara permanen satu arah dan membalikkan
+  /// penambahan stok barang secara atomik bila stok gudang masih mencukupi.
+  Future<void> approveArchiveFakturTransaction({
+    required int idFaktur,
+    required String approvedBy,
+    required String approvedById,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'faktur',
+        where: 'id_faktur = ?',
+        whereArgs: [idFaktur],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Faktur tidak ditemukan.');
+      }
+      final row = rows.first;
+      final status = TransactionArchiveStatus.fromString(
+        row['archive_status'] as String?,
+        fallbackIsArchived: ((row['is_archived'] as num?)?.toInt() ?? 0) != 0,
+      );
+      if (status == TransactionArchiveStatus.archived) {
+        throw StateError('Faktur sudah diarsipkan secara permanen.');
+      }
+      if (!directArchive && status != TransactionArchiveStatus.pendingApproval) {
+        throw StateError('Faktur tidak berada dalam antrean persetujuan arsip.');
+      }
+
+      final existingReason = (row['archive_reason'] as String?)?.trim() ?? '';
+      final resolvedReason = (reasonOverride?.trim().isNotEmpty == true)
+          ? reasonOverride!.trim()
+          : existingReason;
+      if (resolvedReason.length < 5) {
+        throw ArgumentError('Alasan pengarsipan wajib diisi minimal 5 karakter.');
+      }
+
       final detailRows = await txn.query(
         'detail_faktur',
         where: 'id_faktur = ?',
         whereArgs: [idFaktur],
       );
       final stockDeltas = <int, int>{};
-      for (final row in detailRows) {
-        final idBarang = (row['id_barang'] as num).toInt();
-        final qty = (row['quantity'] as num).toInt();
+      for (final dRow in detailRows) {
+        final idBarang = (dRow['id_barang'] as num).toInt();
+        final qty = (dRow['quantity'] as num).toInt();
         stockDeltas[idBarang] = (stockDeltas[idBarang] ?? 0) - qty;
       }
 
+      final nowIso = DateTime.now().toIso8601String();
       await _applyStockDeltas(
         txn,
         stockDeltas,
-        updatedAtIso: DateTime.now().toIso8601String(),
-        markBarangPending: true,
+        updatedAtIso: nowIso,
+        markBarangPending: false,
       );
-      await _recordPendingDelete(txn, 'faktur', remoteId);
-      await txn.delete(
+
+      final existingReqBy = (row['archive_requested_by'] as String?)?.trim() ?? '';
+      final existingReqById = (row['archive_requested_by_id'] as String?)?.trim() ?? '';
+      final existingReqAt = (row['archive_requested_at'] as String?)?.trim() ?? '';
+      final cleanDecision = decisionNote?.trim();
+
+      await txn.update(
         'faktur',
+        {
+          'archive_status': TransactionArchiveStatus.archived.value,
+          'is_archived': 1,
+          'archive_requested_by': existingReqBy.isNotEmpty ? existingReqBy : approvedBy.trim(),
+          'archive_requested_by_id':
+              existingReqById.isNotEmpty ? existingReqById : approvedById.trim(),
+          'archive_requested_at': existingReqAt.isNotEmpty ? existingReqAt : nowIso,
+          'archive_reason': resolvedReason,
+          'archived_by': approvedBy.trim(),
+          'archived_by_id': approvedById.trim(),
+          'archived_at': nowIso,
+          'archive_decision_note':
+              (cleanDecision != null && cleanDecision.isNotEmpty) ? cleanDecision : null,
+          'sync_status': SyncStatus.pending.value,
+          'updated_at': nowIso,
+        },
+        where: 'id_faktur = ?',
+        whereArgs: [idFaktur],
+      );
+    });
+  }
+
+  /// Menolak pengajuan arsip `faktur` (khusus Owner): status kembali `ACTIVE`
+  /// dan stok barang tidak berubah.
+  Future<void> rejectArchiveFakturTransaction({
+    required int idFaktur,
+    required String rejectedBy,
+    String? decisionNote,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'faktur',
+        columns: ['archive_status', 'is_archived'],
+        where: 'id_faktur = ?',
+        whereArgs: [idFaktur],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Faktur tidak ditemukan.');
+      }
+      final status = TransactionArchiveStatus.fromString(
+        rows.first['archive_status'] as String?,
+        fallbackIsArchived: ((rows.first['is_archived'] as num?)?.toInt() ?? 0) != 0,
+      );
+      if (status != TransactionArchiveStatus.pendingApproval) {
+        throw StateError('Tidak ada pengajuan arsip yang menunggu persetujuan pada faktur ini.');
+      }
+
+      final nowIso = DateTime.now().toIso8601String();
+      final cleanNote = decisionNote?.trim();
+      await txn.update(
+        'faktur',
+        {
+          'archive_status': TransactionArchiveStatus.active.value,
+          'is_archived': 0,
+          'archive_requested_by': null,
+          'archive_requested_by_id': null,
+          'archive_requested_at': null,
+          'archive_reason': null,
+          'archive_rejected_by': rejectedBy.trim(),
+          'archive_rejected_at': nowIso,
+          'archive_decision_note':
+              (cleanNote != null && cleanNote.isNotEmpty) ? cleanNote : 'Ditolak oleh Owner',
+          'sync_status': SyncStatus.pending.value,
+          'updated_at': nowIso,
+        },
         where: 'id_faktur = ?',
         whereArgs: [idFaktur],
       );
@@ -1305,142 +1468,196 @@ class DatabaseHelper {
     });
   }
 
-  /// Memperbarui header & detail `nota` secara atomik dengan mengembalikan stok
-  /// lama lalu memotong stok baru beserta penandaan sinkronisasi Cloud.
-  Future<void> updateNotaTransaction(
-    Nota updated,
-    List<DetailNota> details,
-  ) async {
-    final idNota = updated.idNota;
-    if (idNota == null) {
-      throw ArgumentError('ID nota wajib diisi untuk pembaruan.');
+  /// Mengajukan pengarsipan `nota` (Segregation of Duties: status menjadi
+  /// `PENDING_APPROVAL`, stok dan omzet belum berubah sampai disetujui Owner).
+  Future<void> requestArchiveNotaTransaction({
+    required int idNota,
+    required String requestedBy,
+    required String requestedById,
+    required String reason,
+  }) async {
+    final cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      throw ArgumentError('Alasan pengarsipan wajib diisi minimal 5 karakter.');
     }
-    if (details.isEmpty) {
-      throw ArgumentError('Detail nota tidak boleh kosong.');
-    }
-    _assertUniqueDetailBarangIds(details.map((e) => e.idBarang), 'nota');
-    _assertValidTransactionAmounts(
-      docName: 'nota',
-      total: updated.total,
-      items: details.map((e) => (qty: e.banyaknya, jumlah: e.jumlah)),
-      emptyQtyMessage: 'Banyaknya pembelian harus lebih dari 0.',
-    );
-
-    final db = await database;
-    await db.transaction((txn) async {
-      final existingRows = await txn.query(
-        'nota',
-        where: 'id_nota = ?',
-        whereArgs: [idNota],
-        limit: 1,
-      );
-      if (existingRows.isEmpty) {
-        throw StateError('Nota tidak ditemukan atau sudah dihapus.');
-      }
-      final existingRemoteId =
-          (existingRows.first['remote_id'] as String?) ?? updated.remoteId;
-
-      await _assertRowExists(
-        txn,
-        table: 'customer',
-        idColumn: 'id_customer',
-        id: updated.idCustomer,
-        entityLabel: 'Customer',
-      );
-      await _assertRowExists(
-        txn,
-        table: 'petugas',
-        idColumn: 'id_petugas',
-        id: updated.idPetugas,
-        entityLabel: 'Petugas',
-      );
-
-      final oldDetailRows = await txn.query(
-        'detail_nota',
-        where: 'id_nota = ?',
-        whereArgs: [idNota],
-      );
-      final stockDeltas = <int, int>{};
-      for (final row in oldDetailRows) {
-        final idBarang = (row['id_barang'] as num).toInt();
-        final oldQty = (row['banyaknya'] as num).toInt();
-        stockDeltas[idBarang] = (stockDeltas[idBarang] ?? 0) + oldQty;
-      }
-      for (final item in details) {
-        stockDeltas[item.idBarang] =
-            (stockDeltas[item.idBarang] ?? 0) - item.banyaknya;
-      }
-
-      final updatedIso = updated.updatedAt.toIso8601String();
-      await _applyStockDeltas(
-        txn,
-        stockDeltas,
-        updatedAtIso: updatedIso,
-        markBarangPending: true,
-      );
-
-      final normalized = updated.copyWith(
-        idNota: idNota,
-        remoteId: existingRemoteId,
-        syncStatus: SyncStatus.pending,
-      );
-      await txn.update(
-        'nota',
-        normalized.toMap(),
-        where: 'id_nota = ?',
-        whereArgs: [idNota],
-      );
-      await txn.delete(
-        'detail_nota',
-        where: 'id_nota = ?',
-        whereArgs: [idNota],
-      );
-      for (final item in details) {
-        await txn.insert(
-          'detail_nota',
-          item.copyWith(idNota: idNota).toMap(),
-        );
-      }
-    });
-  }
-
-  /// Menghapus `nota` beserta detailnya secara atomik dan mengembalikan stok
-  /// barang yang sempat terjual.
-  Future<void> deleteNotaTransaction(int idNota) async {
     final db = await database;
     await db.transaction((txn) async {
       final rows = await txn.query(
         'nota',
-        columns: ['remote_id'],
+        columns: ['archive_status', 'is_archived'],
         where: 'id_nota = ?',
         whereArgs: [idNota],
         limit: 1,
       );
       if (rows.isEmpty) {
-        throw StateError('Nota tidak ditemukan atau sudah dihapus.');
+        throw StateError('Nota tidak ditemukan.');
       }
-      final remoteId = (rows.first['remote_id'] as String?) ?? '';
+      final status = TransactionArchiveStatus.fromString(
+        rows.first['archive_status'] as String?,
+        fallbackIsArchived: ((rows.first['is_archived'] as num?)?.toInt() ?? 0) != 0,
+      );
+      if (status == TransactionArchiveStatus.archived) {
+        throw StateError('Nota sudah diarsipkan secara permanen.');
+      }
+      if (status == TransactionArchiveStatus.pendingApproval) {
+        throw StateError('Pengajuan arsip nota ini sedang menunggu persetujuan Owner.');
+      }
+
+      final nowIso = DateTime.now().toIso8601String();
+      await txn.update(
+        'nota',
+        {
+          'archive_status': TransactionArchiveStatus.pendingApproval.value,
+          'is_archived': 0,
+          'archive_requested_by': requestedBy.trim(),
+          'archive_requested_by_id': requestedById.trim(),
+          'archive_requested_at': nowIso,
+          'archive_reason': cleanReason,
+          'sync_status': SyncStatus.pending.value,
+          'updated_at': nowIso,
+        },
+        where: 'id_nota = ?',
+        whereArgs: [idNota],
+      );
+    });
+  }
+
+  /// Menyetujui pengajuan arsip atau mengarsipkan langsung `nota` (khusus Owner).
+  /// Mengubah status menjadi `ARCHIVED` secara permanen satu arah dan mengembalikan
+  /// stok barang yang sempat terjual secara atomik.
+  Future<void> approveArchiveNotaTransaction({
+    required int idNota,
+    required String approvedBy,
+    required String approvedById,
+    String? reasonOverride,
+    String? decisionNote,
+    bool directArchive = false,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'nota',
+        where: 'id_nota = ?',
+        whereArgs: [idNota],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Nota tidak ditemukan.');
+      }
+      final row = rows.first;
+      final status = TransactionArchiveStatus.fromString(
+        row['archive_status'] as String?,
+        fallbackIsArchived: ((row['is_archived'] as num?)?.toInt() ?? 0) != 0,
+      );
+      if (status == TransactionArchiveStatus.archived) {
+        throw StateError('Nota sudah diarsipkan secara permanen.');
+      }
+      if (!directArchive && status != TransactionArchiveStatus.pendingApproval) {
+        throw StateError('Nota tidak berada dalam antrean persetujuan arsip.');
+      }
+
+      final existingReason = (row['archive_reason'] as String?)?.trim() ?? '';
+      final resolvedReason = (reasonOverride?.trim().isNotEmpty == true)
+          ? reasonOverride!.trim()
+          : existingReason;
+      if (resolvedReason.length < 5) {
+        throw ArgumentError('Alasan pengarsipan wajib diisi minimal 5 karakter.');
+      }
+
       final detailRows = await txn.query(
         'detail_nota',
         where: 'id_nota = ?',
         whereArgs: [idNota],
       );
       final stockDeltas = <int, int>{};
-      for (final row in detailRows) {
-        final idBarang = (row['id_barang'] as num).toInt();
-        final qty = (row['banyaknya'] as num).toInt();
+      for (final dRow in detailRows) {
+        final idBarang = (dRow['id_barang'] as num).toInt();
+        final qty = (dRow['banyaknya'] as num).toInt();
         stockDeltas[idBarang] = (stockDeltas[idBarang] ?? 0) + qty;
       }
 
+      final nowIso = DateTime.now().toIso8601String();
       await _applyStockDeltas(
         txn,
         stockDeltas,
-        updatedAtIso: DateTime.now().toIso8601String(),
-        markBarangPending: true,
+        updatedAtIso: nowIso,
+        markBarangPending: false,
       );
-      await _recordPendingDelete(txn, 'nota', remoteId);
-      await txn.delete(
+
+      final existingReqBy = (row['archive_requested_by'] as String?)?.trim() ?? '';
+      final existingReqById = (row['archive_requested_by_id'] as String?)?.trim() ?? '';
+      final existingReqAt = (row['archive_requested_at'] as String?)?.trim() ?? '';
+      final cleanDecision = decisionNote?.trim();
+
+      await txn.update(
         'nota',
+        {
+          'archive_status': TransactionArchiveStatus.archived.value,
+          'is_archived': 1,
+          'archive_requested_by': existingReqBy.isNotEmpty ? existingReqBy : approvedBy.trim(),
+          'archive_requested_by_id':
+              existingReqById.isNotEmpty ? existingReqById : approvedById.trim(),
+          'archive_requested_at': existingReqAt.isNotEmpty ? existingReqAt : nowIso,
+          'archive_reason': resolvedReason,
+          'archived_by': approvedBy.trim(),
+          'archived_by_id': approvedById.trim(),
+          'archived_at': nowIso,
+          'archive_decision_note':
+              (cleanDecision != null && cleanDecision.isNotEmpty) ? cleanDecision : null,
+          'sync_status': SyncStatus.pending.value,
+          'updated_at': nowIso,
+        },
+        where: 'id_nota = ?',
+        whereArgs: [idNota],
+      );
+    });
+  }
+
+  /// Menolak pengajuan arsip `nota` (khusus Owner): status kembali `ACTIVE`
+  /// dan stok barang tidak berubah.
+  Future<void> rejectArchiveNotaTransaction({
+    required int idNota,
+    required String rejectedBy,
+    String? decisionNote,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'nota',
+        columns: ['archive_status', 'is_archived'],
+        where: 'id_nota = ?',
+        whereArgs: [idNota],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Nota tidak ditemukan.');
+      }
+      final status = TransactionArchiveStatus.fromString(
+        rows.first['archive_status'] as String?,
+        fallbackIsArchived: ((rows.first['is_archived'] as num?)?.toInt() ?? 0) != 0,
+      );
+      if (status != TransactionArchiveStatus.pendingApproval) {
+        throw StateError('Tidak ada pengajuan arsip yang menunggu persetujuan pada nota ini.');
+      }
+
+      final nowIso = DateTime.now().toIso8601String();
+      final cleanNote = decisionNote?.trim();
+      await txn.update(
+        'nota',
+        {
+          'archive_status': TransactionArchiveStatus.active.value,
+          'is_archived': 0,
+          'archive_requested_by': null,
+          'archive_requested_by_id': null,
+          'archive_requested_at': null,
+          'archive_reason': null,
+          'archive_rejected_by': rejectedBy.trim(),
+          'archive_rejected_at': nowIso,
+          'archive_decision_note':
+              (cleanNote != null && cleanNote.isNotEmpty) ? cleanNote : 'Ditolak oleh Owner',
+          'sync_status': SyncStatus.pending.value,
+          'updated_at': nowIso,
+        },
         where: 'id_nota = ?',
         whereArgs: [idNota],
       );
@@ -1602,27 +1819,110 @@ class DatabaseHelper {
   }
 
   /// Menghitung selisih stok dari faktur/nota lokal yang masih `PENDING`
-  /// agar sinkronisasi tidak menggandakan atau menimpa mutasi offline.
+  /// berdasarkan kombinasi `(is_archived, cloud_stock_state)` agar sinkronisasi
+  /// tidak menggandakan atau menimpa mutasi maupun pembalikan stok arsip offline.
   Future<({int pendingIn, int pendingOut})> getPendingStockDeltaForBarang(
     int idBarang,
   ) async {
     final db = await database;
-    final inRows = await db.rawQuery('''
+    // Faktur baru aktif yang belum terkirim ke stok cloud (+qty)
+    final fakturCreateRows = await db.rawQuery('''
       SELECT COALESCE(SUM(df.quantity), 0) AS qty
       FROM detail_faktur df
       INNER JOIN faktur f ON df.id_faktur = f.id_faktur
-      WHERE df.id_barang = ? AND f.sync_status = 'PENDING'
+      WHERE df.id_barang = ?
+        AND f.sync_status = 'PENDING'
+        AND f.is_archived = 0
+        AND f.cloud_stock_state = 0
     ''', [idBarang]);
-    final outRows = await db.rawQuery('''
+    // Nota arsip yang pembuatannya sudah terkirim ke cloud (pembalikan +qty)
+    final notaArchiveRows = await db.rawQuery('''
       SELECT COALESCE(SUM(dn.banyaknya), 0) AS qty
       FROM detail_nota dn
       INNER JOIN nota n ON dn.id_nota = n.id_nota
-      WHERE dn.id_barang = ? AND n.sync_status = 'PENDING'
+      WHERE dn.id_barang = ?
+        AND n.sync_status = 'PENDING'
+        AND n.is_archived = 1
+        AND n.cloud_stock_state = 1
     ''', [idBarang]);
+
+    // Nota baru aktif yang belum terkirim ke stok cloud (-qty)
+    final notaCreateRows = await db.rawQuery('''
+      SELECT COALESCE(SUM(dn.banyaknya), 0) AS qty
+      FROM detail_nota dn
+      INNER JOIN nota n ON dn.id_nota = n.id_nota
+      WHERE dn.id_barang = ?
+        AND n.sync_status = 'PENDING'
+        AND n.is_archived = 0
+        AND n.cloud_stock_state = 0
+    ''', [idBarang]);
+    // Faktur arsip yang pembuatannya sudah terkirim ke cloud (pembalikan -qty)
+    final fakturArchiveRows = await db.rawQuery('''
+      SELECT COALESCE(SUM(df.quantity), 0) AS qty
+      FROM detail_faktur df
+      INNER JOIN faktur f ON df.id_faktur = f.id_faktur
+      WHERE df.id_barang = ?
+        AND f.sync_status = 'PENDING'
+        AND f.is_archived = 1
+        AND f.cloud_stock_state = 1
+    ''', [idBarang]);
+
     return (
-      pendingIn: Sqflite.firstIntValue(inRows) ?? 0,
-      pendingOut: Sqflite.firstIntValue(outRows) ?? 0,
+      pendingIn: (Sqflite.firstIntValue(fakturCreateRows) ?? 0) +
+          (Sqflite.firstIntValue(notaArchiveRows) ?? 0),
+      pendingOut: (Sqflite.firstIntValue(notaCreateRows) ?? 0) +
+          (Sqflite.firstIntValue(fakturArchiveRows) ?? 0),
     );
+  }
+
+  // ==================== AUDIT LOG AKTIVITAS (APPEND-ONLY) ====================
+
+  Future<int> insertActivityLog(ActivityLog log) async {
+    final db = await database;
+    return db.insert(
+      'activity_logs',
+      log.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<ActivityLog>> getAllActivityLogs({int? limit}) async {
+    final db = await database;
+    final rows = await db.query(
+      'activity_logs',
+      orderBy: 'created_at DESC, id_log DESC',
+      limit: limit,
+    );
+    return rows.map(ActivityLog.fromMap).toList();
+  }
+
+  Future<List<ActivityLog>> getPendingActivityLogs() async {
+    final db = await database;
+    final rows = await db.query(
+      'activity_logs',
+      where: "sync_status = 'PENDING'",
+      orderBy: 'created_at ASC, id_log ASC',
+    );
+    return rows.map(ActivityLog.fromMap).toList();
+  }
+
+  Future<bool> applyCloudActivityLog(ActivityLog cloudLog) async {
+    if (cloudLog.remoteId.trim().isEmpty) return false;
+    final db = await database;
+    final existing = await db.query(
+      'activity_logs',
+      columns: ['id_log'],
+      where: 'remote_id = ?',
+      whereArgs: [cloudLog.remoteId],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return false;
+    await db.insert(
+      'activity_logs',
+      cloudLog.copyWith(syncStatus: SyncStatus.synced).toMap(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    return true;
   }
 
   Future<void> applyCloudSupplier(Supplier cloudSupplier) async {
@@ -1810,6 +2110,12 @@ class DatabaseHelper {
     );
     if (resolvedTotal == null) return false;
 
+    final resolvedArchiveStatus = TransactionArchiveStatus.fromString(
+      data['archive_status'] as String?,
+      fallbackIsArchived: data['is_archived'] == true || data['is_archived'] == 1,
+    );
+    final isArchived = resolvedArchiveStatus == TransactionArchiveStatus.archived;
+
     final fakturValues = <String, Object?>{
       'no_faktur': (data['no_faktur'] as String?) ?? '',
       'tanggal_faktur': (data['tanggal_faktur'] as String?) ?? '',
@@ -1821,6 +2127,19 @@ class DatabaseHelper {
       'petugas_remote_id': petugasRemoteId,
       'sync_status': SyncStatus.synced.value,
       'updated_at': cloudUpdatedAt,
+      'archive_status': resolvedArchiveStatus.value,
+      'is_archived': isArchived ? 1 : 0,
+      'archive_requested_by': data['archive_requested_by'] as String?,
+      'archive_requested_by_id': data['archive_requested_by_id'] as String?,
+      'archive_requested_at': data['archive_requested_at'] as String?,
+      'archive_reason': data['archive_reason'] as String?,
+      'archived_by': data['archived_by'] as String?,
+      'archived_by_id': data['archived_by_id'] as String?,
+      'archived_at': data['archived_at'] as String?,
+      'archive_decision_note': data['archive_decision_note'] as String?,
+      'archive_rejected_by': data['archive_rejected_by'] as String?,
+      'archive_rejected_at': data['archive_rejected_at'] as String?,
+      'cloud_stock_state': isArchived ? 2 : 1,
     };
 
     await db.transaction((txn) async {
@@ -1910,6 +2229,12 @@ class DatabaseHelper {
     );
     if (resolvedTotal == null) return false;
 
+    final resolvedArchiveStatus = TransactionArchiveStatus.fromString(
+      data['archive_status'] as String?,
+      fallbackIsArchived: data['is_archived'] == true || data['is_archived'] == 1,
+    );
+    final isArchived = resolvedArchiveStatus == TransactionArchiveStatus.archived;
+
     final notaValues = <String, Object?>{
       'tanggal_nota': (data['tanggal_nota'] as String?) ?? '',
       'total': resolvedTotal,
@@ -1920,6 +2245,19 @@ class DatabaseHelper {
       'customer_remote_id': customerRemoteId,
       'sync_status': SyncStatus.synced.value,
       'updated_at': cloudUpdatedAt,
+      'archive_status': resolvedArchiveStatus.value,
+      'is_archived': isArchived ? 1 : 0,
+      'archive_requested_by': data['archive_requested_by'] as String?,
+      'archive_requested_by_id': data['archive_requested_by_id'] as String?,
+      'archive_requested_at': data['archive_requested_at'] as String?,
+      'archive_reason': data['archive_reason'] as String?,
+      'archived_by': data['archived_by'] as String?,
+      'archived_by_id': data['archived_by_id'] as String?,
+      'archived_at': data['archived_at'] as String?,
+      'archive_decision_note': data['archive_decision_note'] as String?,
+      'archive_rejected_by': data['archive_rejected_by'] as String?,
+      'archive_rejected_at': data['archive_rejected_at'] as String?,
+      'cloud_stock_state': isArchived ? 2 : 1,
     };
 
     await db.transaction((txn) async {
@@ -1958,6 +2296,7 @@ class DatabaseHelper {
       'barang',
       'faktur',
       'nota',
+      'activity_logs',
     };
     if (!allowed.contains(table)) {
       throw ArgumentError('Tabel tidak valid: $table');
@@ -1978,6 +2317,23 @@ class DatabaseHelper {
     await db.update(
       table,
       {'sync_status': SyncStatus.synced.value},
+      where: 'remote_id = ?',
+      whereArgs: [remoteId],
+    );
+  }
+
+  Future<void> markTransactionSynced(
+    String table,
+    String remoteId, {
+    required int cloudStockState,
+  }) async {
+    final db = await database;
+    await db.update(
+      table,
+      {
+        'sync_status': SyncStatus.synced.value,
+        'cloud_stock_state': cloudStockState,
+      },
       where: 'remote_id = ?',
       whereArgs: [remoteId],
     );

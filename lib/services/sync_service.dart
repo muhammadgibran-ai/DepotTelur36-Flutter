@@ -5,10 +5,12 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:depot_telur_36/core/database/database_helper.dart';
+import 'package:depot_telur_36/models/activity_log.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/customer.dart';
 import 'package:depot_telur_36/models/petugas.dart';
 import 'package:depot_telur_36/models/supplier.dart';
+import 'package:depot_telur_36/models/sync_status.dart';
 
 /// Ringkasan status koneksi & sinkronisasi untuk banner UI.
 class SyncState {
@@ -74,6 +76,7 @@ class SyncService extends ChangeNotifier {
   static const String colBarang = 'barang';
   static const String colFaktur = 'faktur';
   static const String colNota = 'nota';
+  static const String colActivityLogs = 'activity_logs';
 
   final StreamController<void> _dataUpdatedController =
       StreamController<void>.broadcast();
@@ -86,6 +89,24 @@ class SyncService extends ChangeNotifier {
   StreamSubscription<bool>? _authStateSub;
   final List<StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>
       _firestoreSubs = [];
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _activityLogSub;
+  bool _canReadActivityLogs = false;
+
+  /// Menyesuaikan izin baca realtime `activity_logs` berdasarkan peran aktif
+  /// (khusus Owner yang dapat membaca seluruh Log Aktivitas dari Cloud).
+  void setCurrentUserRole(UserRole? role) {
+    final allow = role == UserRole.owner;
+    if (_canReadActivityLogs == allow) return;
+    _canReadActivityLogs = allow;
+    if (allow) {
+      if (_listenersAttached && _state.isOnline && _isAuthenticated) {
+        _attachActivityLogListenerIfNeeded();
+      }
+    } else {
+      unawaited(_activityLogSub?.cancel());
+      _activityLogSub = null;
+    }
+  }
 
   bool _isStarted = false;
   bool _isSyncing = false;
@@ -210,6 +231,7 @@ class SyncService extends ChangeNotifier {
         await _pushPendingMasters();
         await _pushPendingFaktur();
         await _pushPendingNota();
+        await _pushPendingActivityLogs();
       });
 
       if (_disposed) return;
@@ -303,13 +325,12 @@ class SyncService extends ChangeNotifier {
   Future<void> _pushPendingDeletes() async {
     final deletes = await _dbHelper.getPendingDeletes();
     for (final entry in deletes) {
+      // Transaksi faktur & nota tidak pernah dihapus permanen (diganti fitur Arsip).
       final collection = switch (entry.tableName) {
         'supplier' => colSupplier,
         'petugas' => colPetugas,
         'customer' => colCustomer,
         'barang' => colBarang,
-        'faktur' => colFaktur,
-        'nota' => colNota,
         _ => null,
       };
       if (collection != null && entry.remoteId.isNotEmpty) {
@@ -362,24 +383,46 @@ class SyncService extends ChangeNotifier {
           _firestore.collection(colFaktur).doc(faktur.remoteId);
       batch.set(fakturRef, faktur.toFirestore());
 
-      for (final item in faktur.details) {
-        final barangRemoteId = item.barangRemoteId;
-        if (barangRemoteId != null && barangRemoteId.isNotEmpty) {
-          final barangRef =
-              _firestore.collection(colBarang).doc(barangRemoteId);
-          batch.set(
-            barangRef,
-            {
-              'stok_barang': FieldValue.increment(item.quantity),
-              'updated_at': faktur.updatedAt.toIso8601String(),
-            },
-            SetOptions(merge: true),
-          );
+      final int stockSign;
+      final int nextCloudStockState;
+      if (!faktur.isArchived && faktur.cloudStockState == 0) {
+        stockSign = 1;
+        nextCloudStockState = 1;
+      } else if (faktur.isArchived && faktur.cloudStockState == 1) {
+        stockSign = -1;
+        nextCloudStockState = 2;
+      } else if (faktur.isArchived) {
+        stockSign = 0;
+        nextCloudStockState = 2;
+      } else {
+        stockSign = 0;
+        nextCloudStockState = faktur.cloudStockState;
+      }
+
+      if (stockSign != 0) {
+        for (final item in faktur.details) {
+          final barangRemoteId = item.barangRemoteId;
+          if (barangRemoteId != null && barangRemoteId.isNotEmpty) {
+            final barangRef =
+                _firestore.collection(colBarang).doc(barangRemoteId);
+            batch.set(
+              barangRef,
+              {
+                'stok_barang': FieldValue.increment(item.quantity * stockSign),
+                'updated_at': faktur.updatedAt.toIso8601String(),
+              },
+              SetOptions(merge: true),
+            );
+          }
         }
       }
 
       await batch.commit();
-      await _dbHelper.markSynced('faktur', faktur.remoteId);
+      await _dbHelper.markTransactionSynced(
+        'faktur',
+        faktur.remoteId,
+        cloudStockState: nextCloudStockState,
+      );
     }
   }
 
@@ -390,24 +433,57 @@ class SyncService extends ChangeNotifier {
       final notaRef = _firestore.collection(colNota).doc(nota.remoteId);
       batch.set(notaRef, nota.toFirestore());
 
-      for (final item in nota.details) {
-        final barangRemoteId = item.barangRemoteId;
-        if (barangRemoteId != null && barangRemoteId.isNotEmpty) {
-          final barangRef =
-              _firestore.collection(colBarang).doc(barangRemoteId);
-          batch.set(
-            barangRef,
-            {
-              'stok_barang': FieldValue.increment(-item.banyaknya),
-              'updated_at': nota.updatedAt.toIso8601String(),
-            },
-            SetOptions(merge: true),
-          );
+      final int stockSign;
+      final int nextCloudStockState;
+      if (!nota.isArchived && nota.cloudStockState == 0) {
+        stockSign = -1;
+        nextCloudStockState = 1;
+      } else if (nota.isArchived && nota.cloudStockState == 1) {
+        stockSign = 1;
+        nextCloudStockState = 2;
+      } else if (nota.isArchived) {
+        stockSign = 0;
+        nextCloudStockState = 2;
+      } else {
+        stockSign = 0;
+        nextCloudStockState = nota.cloudStockState;
+      }
+
+      if (stockSign != 0) {
+        for (final item in nota.details) {
+          final barangRemoteId = item.barangRemoteId;
+          if (barangRemoteId != null && barangRemoteId.isNotEmpty) {
+            final barangRef =
+                _firestore.collection(colBarang).doc(barangRemoteId);
+            batch.set(
+              barangRef,
+              {
+                'stok_barang': FieldValue.increment(item.banyaknya * stockSign),
+                'updated_at': nota.updatedAt.toIso8601String(),
+              },
+              SetOptions(merge: true),
+            );
+          }
         }
       }
 
       await batch.commit();
-      await _dbHelper.markSynced('nota', nota.remoteId);
+      await _dbHelper.markTransactionSynced(
+        'nota',
+        nota.remoteId,
+        cloudStockState: nextCloudStockState,
+      );
+    }
+  }
+
+  Future<void> _pushPendingActivityLogs() async {
+    final pendingLogs = await _dbHelper.getPendingActivityLogs();
+    for (final log in pendingLogs) {
+      await _firestore
+          .collection(colActivityLogs)
+          .doc(log.remoteId)
+          .set(log.toFirestore());
+      await _dbHelper.markSynced('activity_logs', log.remoteId);
     }
   }
 
@@ -447,6 +523,39 @@ class SyncService extends ChangeNotifier {
         pruneMissingFromDeferred: true,
       );
     });
+
+    if (_canReadActivityLogs) {
+      _attachActivityLogListenerIfNeeded();
+    }
+  }
+
+  void _attachActivityLogListenerIfNeeded() {
+    if (_activityLogSub != null || _disposed || !_canReadActivityLogs) return;
+    _activityLogSub = _firestore
+        .collection(colActivityLogs)
+        .orderBy('created_at', descending: true)
+        .limit(200)
+        .snapshots()
+        .listen(
+      (snap) {
+        unawaited(
+          _runSerialized(() async {
+            var changed = false;
+            for (final doc in snap.docs) {
+              if (_disposed) return;
+              final inserted = await _dbHelper.applyCloudActivityLog(
+                ActivityLog.fromFirestore(doc.data(), doc.id),
+              );
+              if (inserted) changed = true;
+            }
+            if (changed) _notifyUpdated();
+          }),
+        );
+      },
+      onError: (_) {
+        // Jangan ganggu status sync operasional jika izin baca log dibatasi.
+      },
+    );
   }
 
   void _listenMasterCollection(
@@ -560,6 +669,8 @@ class SyncService extends ChangeNotifier {
       sub.cancel();
     }
     _firestoreSubs.clear();
+    _activityLogSub?.cancel();
+    _activityLogSub = null;
     _listenersAttached = false;
   }
 

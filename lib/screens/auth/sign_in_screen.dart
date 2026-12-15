@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/repositories/auth_repository.dart';
-import 'package:depot_telur_36/screens/auth/sign_up_screen.dart';
 import 'package:depot_telur_36/screens/home/role_home_shell_screen.dart';
 import 'package:depot_telur_36/viewmodels/auth_view_model.dart';
 import 'package:depot_telur_36/widgets/auth_form_shell.dart';
@@ -122,12 +121,6 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
-  void _switchToSignUp() {
-    Navigator.of(context).pushReplacement(
-      buildAuthRoute(const SignUpScreen(), slideUp: true),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthViewModel>();
@@ -135,10 +128,8 @@ class _SignInScreenState extends State<SignInScreen> {
     return AuthFormShell(
       title: 'Sign In',
       subtitle:
-          'Aplikasi kasir dan manajemen stok harian untuk operasional DepotTelur36.',
-      topActionLabel: 'Sign Up',
+          'Masuk menggunakan akun internal yang telah didaftarkan oleh Owner DepotTelur36.',
       canNavigateBack: !auth.isAnyBusy,
-      onTopActionPressed: auth.isAnyBusy ? () {} : _switchToSignUp,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
         child: Column(
@@ -266,11 +257,38 @@ class _SignInScreenState extends State<SignInScreen> {
                       ),
             ),
             const SizedBox(height: 16),
-            AuthFooterSwitch(
-              prompt: 'Belum punya akun?',
-              actionLabel: 'Sign Up',
-              isEnabled: !auth.isAnyBusy,
-              onPressed: _switchToSignUp,
+            Container(
+              key: const ValueKey('internal_access_notice'),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceWarm,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.borderSubtle),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(
+                      Icons.verified_user_outlined,
+                      size: 16,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Akses khusus internal. Belum punya akun? Hubungi Owner DepotTelur36 untuk pendaftaran.',
+                      style: AppTypography.body(
+                        fontSize: 12.5,
+                        color: AppColors.textSecondary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

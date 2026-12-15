@@ -204,15 +204,21 @@ class DashboardViewModel extends ChangeNotifier {
       }
     }
 
+    var activeNotaCount = 0;
     var omzetTotal = 0.0;
     for (final nota in _notas) {
+      if (nota.isArchived) continue;
+      activeNotaCount++;
       if (nota.total.isFinite && nota.total > 0) {
         omzetTotal += nota.total;
       }
     }
 
+    var activeFakturCount = 0;
     var belanjaTotal = 0.0;
     for (final faktur in _fakturs) {
+      if (faktur.isArchived) continue;
+      activeFakturCount++;
       if (faktur.total.isFinite && faktur.total > 0) {
         belanjaTotal += faktur.total;
       }
@@ -225,9 +231,9 @@ class DashboardViewModel extends ChangeNotifier {
       totalSupplier: _suppliers.length,
       totalCustomer: _customers.length,
       totalPetugas: isOwner ? _petugas.length : 0,
-      totalNotaCount: _notas.length,
+      totalNotaCount: activeNotaCount,
       totalNotaOmzet: isOwner ? omzetTotal : 0.0,
-      totalFakturCount: _fakturs.length,
+      totalFakturCount: activeFakturCount,
       totalFakturBelanja: isOwner ? belanjaTotal : 0.0,
       totalStokUnit: stockUnits,
     );

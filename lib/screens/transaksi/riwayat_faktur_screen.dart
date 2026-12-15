@@ -118,6 +118,26 @@ class _RiwayatFakturScreenState extends State<RiwayatFakturScreen> {
                         },
                       ),
                       const SizedBox(height: 10),
+                      TransactionFilterChipBar<TransactionArchiveFilter>(
+                        options: [
+                          (
+                            value: TransactionArchiveFilter.aktif,
+                            label: 'Aktif (${vm.activeFakturCount})',
+                          ),
+                          (
+                            value: TransactionArchiveFilter.menungguPersetujuan,
+                            label:
+                                'Menunggu ACC (${vm.pendingArchiveFakturCount})',
+                          ),
+                          (
+                            value: TransactionArchiveFilter.arsip,
+                            label: 'Arsip (${vm.archivedFakturCount})',
+                          ),
+                        ],
+                        selectedValue: vm.fakturArchiveFilter,
+                        onSelected: vm.setFakturArchiveFilter,
+                      ),
+                      const SizedBox(height: 6),
                       TransactionFilterChipBar<String?>(
                         options: supplierOptions,
                         selectedValue: vm.fakturSupplierFilterRemoteId,
@@ -157,7 +177,14 @@ class _RiwayatFakturScreenState extends State<RiwayatFakturScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'Belum ada riwayat faktur',
+                                switch (vm.fakturArchiveFilter) {
+                                  TransactionArchiveFilter.aktif =>
+                                    'Belum ada faktur aktif',
+                                  TransactionArchiveFilter.menungguPersetujuan =>
+                                    'Tidak ada pengajuan arsip faktur',
+                                  TransactionArchiveFilter.arsip =>
+                                    'Belum ada faktur yang diarsipkan',
+                                },
                                 style: AppTypography.heading(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,
@@ -165,7 +192,14 @@ class _RiwayatFakturScreenState extends State<RiwayatFakturScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Faktur pembelian stok masuk dari supplier akan tampil di sini.',
+                                switch (vm.fakturArchiveFilter) {
+                                  TransactionArchiveFilter.aktif =>
+                                    'Faktur pembelian stok masuk dari supplier akan tampil di sini.',
+                                  TransactionArchiveFilter.menungguPersetujuan =>
+                                    'Pengajuan pengarsipan faktur yang menunggu keputusan Owner akan muncul di sini.',
+                                  TransactionArchiveFilter.arsip =>
+                                    'Faktur yang diarsipkan permanen tersimpan di sini sebagai bukti audit tanpa memengaruhi stok maupun belanja.',
+                                },
                                 textAlign: TextAlign.center,
                                 style: AppTypography.body(
                                   fontSize: 12.5,
@@ -188,6 +222,14 @@ class _RiwayatFakturScreenState extends State<RiwayatFakturScreen> {
                                   (faktur.namaPetugas ?? '').trim().isNotEmpty
                                       ? faktur.namaPetugas!
                                       : 'Petugas';
+                              String? archiveHint;
+                              if (faktur.isPendingArchive) {
+                                archiveHint =
+                                    'Diajukan oleh ${faktur.archiveRequestedBy ?? 'Petugas'}: ${faktur.archiveReason ?? '-'}';
+                              } else if (faktur.isArchived) {
+                                archiveHint =
+                                    'Diarsipkan oleh ${faktur.archivedBy ?? 'Owner'} · ${faktur.archiveReason ?? '-'}';
+                              }
                               return TransactionHistoryCard(
                                 cardKey: ValueKey(
                                   'faktur_card_${faktur.idFaktur}',
@@ -208,6 +250,8 @@ class _RiwayatFakturScreenState extends State<RiwayatFakturScreen> {
                                 ),
                                 totalAmount: faktur.total,
                                 syncStatus: faktur.syncStatus,
+                                archiveStatus: faktur.archiveStatus,
+                                archiveHintText: archiveHint,
                                 onTap: () => _openDetail(i),
                               );
                             },

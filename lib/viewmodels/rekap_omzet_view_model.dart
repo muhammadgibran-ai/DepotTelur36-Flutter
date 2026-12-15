@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:depot_telur_36/models/activity_log.dart';
 import 'package:depot_telur_36/models/auth_session.dart';
 import 'package:depot_telur_36/models/barang.dart';
 import 'package:depot_telur_36/models/rekap_omzet_models.dart';
@@ -19,12 +20,18 @@ class RekapOmzetViewModel extends ChangeNotifier {
     ReportExportService exportService = const ReportExportService(),
     Directory? exportDirectory,
     DateTime Function()? nowProvider,
+    Future<void> Function(
+      OmzetExportFormat format,
+      RekapOmzetPeriod period,
+      String fileName,
+    )? onExportLogged,
   }) : this._(
           session: session,
           dataSource: dataSource,
           exportService: exportService,
           exportDirectory: exportDirectory,
           now: nowProvider ?? DateTime.now,
+          onExportLogged: onExportLogged,
         );
 
   RekapOmzetViewModel._({
@@ -33,6 +40,7 @@ class RekapOmzetViewModel extends ChangeNotifier {
     required this._exportService,
     required this._exportDirectory,
     required this._now,
+    required this._onExportLogged,
   }) {
     _subscription = _dataSource.onDataChanged.listen(
       (_) => unawaited(loadData(silent: true)),
@@ -53,6 +61,14 @@ class RekapOmzetViewModel extends ChangeNotifier {
       exportService: exportService,
       exportDirectory: exportDirectory,
       nowProvider: nowProvider,
+      onExportLogged: (format, period, fileName) => repository.recordActivity(
+        module: ActivityModule.laporan,
+        action: ActivityAction.exportOmzet,
+        entityLabel: 'Rekap Omzet (${period.label})',
+        description:
+            'Mengekspor laporan Rekap Omzet periode ${period.label} dalam format ${format.label} ($fileName).',
+        actor: session,
+      ),
     );
   }
 
@@ -60,6 +76,11 @@ class RekapOmzetViewModel extends ChangeNotifier {
   final ReportExportService _exportService;
   final Directory? _exportDirectory;
   final DateTime Function() _now;
+  final Future<void> Function(
+    OmzetExportFormat format,
+    RekapOmzetPeriod period,
+    String fileName,
+  )? _onExportLogged;
 
   AuthSession _session;
   StreamSubscription<void>? _subscription;
@@ -118,7 +139,9 @@ class RekapOmzetViewModel extends ChangeNotifier {
     };
     final rangeEnd = todayStart;
 
+    // Hanya transaksi operasional aktif (bukan Arsip) yang dihitung ke Rekap Omzet.
     final filteredNotas = _notas.where((nota) {
+      if (nota.isArchived) return false;
       final parsed = TransactionCrudViewModel.parseIsoDate(nota.tanggalNota);
       return parsed != null &&
           !parsed.isBefore(rangeStart) &&
@@ -126,6 +149,7 @@ class RekapOmzetViewModel extends ChangeNotifier {
     }).toList(growable: false);
 
     final filteredFakturs = _fakturs.where((faktur) {
+      if (faktur.isArchived) return false;
       final parsed =
           TransactionCrudViewModel.parseIsoDate(faktur.tanggalFaktur);
       return parsed != null &&
@@ -234,6 +258,7 @@ class RekapOmzetViewModel extends ChangeNotifier {
     final weekStart = todayStart.subtract(const Duration(days: 6));
     final notasByIso = <String, List<Nota>>{};
     for (final nota in _notas) {
+      if (nota.isArchived) continue;
       final parsed = TransactionCrudViewModel.parseIsoDate(nota.tanggalNota);
       if (parsed == null) continue;
       if (parsed.isBefore(weekStart) || parsed.isAfter(todayStart)) continue;
@@ -438,6 +463,11 @@ class RekapOmzetViewModel extends ChangeNotifier {
     _exportError = null;
     _exportFeedback =
         'Laporan ${activeFormat.label} berhasil disalin ke clipboard.';
+    if (_onExportLogged != null) {
+      unawaited(
+        _onExportLogged(activeFormat, _period, result.fileName).catchError((_) {}),
+      );
+    }
     _notifySafely();
     return result;
   }
@@ -470,6 +500,12 @@ class RekapOmzetViewModel extends ChangeNotifier {
       if (_disposed) return result;
       _lastExportResult = result;
       _exportFeedback = 'File ${result.fileName} berhasil disimpan.';
+      if (_onExportLogged != null) {
+        unawaited(
+          _onExportLogged(activeFormat, _period, result.fileName)
+              .catchError((_) {}),
+        );
+      }
       return result;
     } catch (e) {
       if (_disposed) return null;

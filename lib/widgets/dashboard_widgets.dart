@@ -366,11 +366,12 @@ class _LowStockTableRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isEmpty = barang.stokBarang <= 0;
+    final compact = MediaQuery.sizeOf(context).width < 360;
 
     return Material(
       color: isEven ? AppColors.surface : const Color(0xFFFFFAFA),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -394,8 +395,12 @@ class _LowStockTableRow extends StatelessWidget {
                       Expanded(
                         child: Row(
                           children: [
-                            BarangThumbnail(barang: barang, size: 34, radius: 9),
-                            const SizedBox(width: 8),
+                            BarangThumbnail(
+                              barang: barang,
+                              size: compact ? 28 : 34,
+                              radius: compact ? 7 : 9,
+                            ),
+                            SizedBox(width: compact ? 6 : 8),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -429,10 +434,10 @@ class _LowStockTableRow extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      SizedBox(width: compact ? 4 : 8),
                       // Kolom 2: Sisa Stok (tabular)
                       SizedBox(
-                        width: 64,
+                        width: compact ? 52 : 64,
                         child: Text(
                           '${barang.stokBarang} ${barang.satuan}',
                           textAlign: TextAlign.right,
@@ -453,7 +458,7 @@ class _LowStockTableRow extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            SizedBox(width: compact ? 6 : 10),
             // Kolom 3: Aksi Restock
             Semantics(
               button: true,
@@ -470,21 +475,27 @@ class _LowStockTableRow extends StatelessWidget {
                     },
                     borderRadius: BorderRadius.circular(10),
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minWidth: 72,
+                      constraints: BoxConstraints(
+                        minWidth: compact ? 64 : 72,
+                        maxWidth: compact ? 76 : 96,
                         minHeight: 48,
                       ),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 10),
-                        child: Center(
-                          child: Text(
-                            'Restock',
-                            maxLines: 1,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 6 : 10,
+                        ),
+                        child: const Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Restock',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),

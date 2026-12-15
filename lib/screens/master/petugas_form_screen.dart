@@ -30,17 +30,24 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
 
   late final TextEditingController _namaController;
   late final TextEditingController _emailController;
+  late final TextEditingController _passwordController;
+  late final TextEditingController _confirmPasswordController;
   late final TextEditingController _pinController;
   final GlobalKey _deleteCardKey = GlobalKey();
 
   late UserRole _selectedRole;
+  bool _passwordVisible = false;
+  bool _confirmPasswordVisible = false;
   bool _pinVisible = false;
   bool _showDeleteConfirm = false;
   int _validationErrorPulse = 0;
 
   String? _namaError;
   String? _emailError;
+  String? _passwordError;
+  String? _confirmPasswordError;
   String? _pinError;
+  String? _infoMessage;
 
   bool get _isEdit => widget.initialPetugas != null;
 
@@ -50,6 +57,8 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
     final petugas = widget.initialPetugas;
     _namaController = TextEditingController(text: petugas?.namaPetugas ?? '');
     _emailController = TextEditingController(text: petugas?.email ?? '');
+    _passwordController = TextEditingController();
+    _confirmPasswordController = TextEditingController();
     _pinController = TextEditingController(text: petugas?.pin ?? '');
     _selectedRole = petugas?.role ?? UserRole.petugas;
     widget.viewModel.clearMessages();
@@ -64,6 +73,8 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
   void dispose() {
     _namaController.dispose();
     _emailController.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
     _pinController.dispose();
     super.dispose();
   }
@@ -71,10 +82,14 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
   Future<void> _submit() async {
     final namaRaw = _namaController.text;
     final emailRaw = _emailController.text.trim();
+    final passwordRaw = _passwordController.text;
+    final confirmPasswordRaw = _confirmPasswordController.text;
     final pinRaw = _pinController.text.trim();
 
     String? namaErr;
     String? emailErr;
+    String? passwordErr;
+    String? confirmErr;
     String? pinErr;
 
     if (namaRaw.trim().length < 2) {
@@ -86,14 +101,27 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
     } else if (emailRaw.isNotEmpty && !AuthRepository.isValidEmail(emailRaw)) {
       emailErr = 'Format email tidak valid.';
     }
+    if (!_isEdit) {
+      passwordErr = AuthRepository.validateNewPassword(passwordRaw);
+      confirmErr = AuthRepository.validateConfirmPassword(
+        passwordRaw,
+        confirmPasswordRaw,
+      );
+    }
     if (!_pinRegex.hasMatch(pinRaw)) {
       pinErr = 'PIN kasir harus tepat 4 digit angka.';
     }
 
-    if (namaErr != null || emailErr != null || pinErr != null) {
+    if (namaErr != null ||
+        emailErr != null ||
+        passwordErr != null ||
+        confirmErr != null ||
+        pinErr != null) {
       setState(() {
         _namaError = namaErr;
         _emailError = emailErr;
+        _passwordError = passwordErr;
+        _confirmPasswordError = confirmErr;
         _pinError = pinErr;
         _validationErrorPulse++;
       });
@@ -103,7 +131,10 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
     setState(() {
       _namaError = null;
       _emailError = null;
+      _passwordError = null;
+      _confirmPasswordError = null;
       _pinError = null;
+      _infoMessage = null;
     });
 
     final ok = await widget.viewModel.savePetugas(
@@ -114,6 +145,8 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
       pin: pinRaw,
       email: emailRaw,
       accountId: widget.initialPetugas?.accountId ?? '',
+      password: _isEdit ? null : passwordRaw,
+      provisionCloudAccount: !_isEdit,
       requireEmail: requireEmail,
     );
 
@@ -123,6 +156,27 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
       return;
     }
     Navigator.of(context).pop(true);
+  }
+
+  Future<void> _sendPasswordReset() async {
+    final email = _emailController.text.trim();
+    if (email.isEmpty || !AuthRepository.isValidEmail(email)) {
+      setState(() {
+        _emailError = 'Isi email valid terlebih dahulu untuk reset password.';
+        _validationErrorPulse++;
+      });
+      return;
+    }
+    final sentTo = await widget.viewModel.sendStaffPasswordReset(email);
+    if (!mounted) return;
+    if (sentTo != null) {
+      HapticFeedback.lightImpact();
+      setState(() {
+        _infoMessage = 'Tautan reset password telah dikirim ke $sentTo.';
+      });
+    } else {
+      setState(() => _validationErrorPulse++);
+    }
   }
 
   void _scrollToDeleteCard() {
@@ -272,9 +326,10 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
               MasterAmberHeader(
                 showBackButton: true,
                 badgeLabel: 'RBAC OWNER ONLY',
-                title: _isEdit ? 'Edit Akun Petugas' : 'Tambah Petugas Baru',
-                subtitle:
-                    'Atur identitas kasir, PIN, dan hak akses Owner/Petugas',
+                title: _isEdit ? 'Edit Akun Petugas' : 'Daftarkan Petugas Baru',
+                subtitle: _isEdit
+                    ? 'Perbarui identitas, peran, PIN, atau kirim reset password akun internal'
+                    : 'Daftarkan akun internal baru langsung dari role Owner tanpa Sign Up publik',
               ),
               Expanded(
                 child: SingleChildScrollView(
@@ -282,6 +337,21 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      SoftAnimatedReveal(
+                        visible: _infoMessage != null,
+                        child: _infoMessage != null
+                            ? Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: MasterFeedbackBanner(
+                                  key: ValueKey(_infoMessage!),
+                                  message: _infoMessage!,
+                                  isError: false,
+                                  onDismiss: () =>
+                                      setState(() => _infoMessage = null),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                       SoftAnimatedReveal(
                         visible: vm.errorMessage != null,
                         child: vm.errorMessage != null
@@ -360,6 +430,109 @@ class _PetugasFormScreenState extends State<PetugasFormScreen> {
                               onChanged: (_) =>
                                   setState(() => _emailError = null),
                             ),
+                            if (!_isEdit) ...[
+                              const SizedBox(height: 14),
+                              MasterInputField(
+                                fieldKey:
+                                    const ValueKey('petugas_password_field'),
+                                label: 'Password Akun Masuk (Min. 6 Karakter)',
+                                controller: _passwordController,
+                                hintText: 'Buat password awal untuk petugas',
+                                errorText: _passwordError,
+                                obscureText: !_passwordVisible,
+                                onChanged: (_) =>
+                                    setState(() => _passwordError = null),
+                                suffix: IconButton(
+                                  key: const ValueKey(
+                                    'petugas_password_visibility_toggle',
+                                  ),
+                                  tooltip: _passwordVisible
+                                      ? 'Sembunyikan Password'
+                                      : 'Tampilkan Password',
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() =>
+                                        _passwordVisible = !_passwordVisible);
+                                  },
+                                  icon: Icon(
+                                    _passwordVisible
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_rounded,
+                                    size: 20,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              MasterInputField(
+                                fieldKey: const ValueKey(
+                                  'petugas_confirm_password_field',
+                                ),
+                                label: 'Konfirmasi Password Akun',
+                                controller: _confirmPasswordController,
+                                hintText: 'Ketik ulang password awal',
+                                errorText: _confirmPasswordError,
+                                obscureText: !_confirmPasswordVisible,
+                                onChanged: (_) => setState(
+                                  () => _confirmPasswordError = null,
+                                ),
+                                suffix: IconButton(
+                                  key: const ValueKey(
+                                    'petugas_confirm_password_visibility_toggle',
+                                  ),
+                                  tooltip: _confirmPasswordVisible
+                                      ? 'Sembunyikan Konfirmasi Password'
+                                      : 'Tampilkan Konfirmasi Password',
+                                  constraints: const BoxConstraints(
+                                    minWidth: 48,
+                                    minHeight: 48,
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(
+                                      () => _confirmPasswordVisible =
+                                          !_confirmPasswordVisible,
+                                    );
+                                  },
+                                  icon: Icon(
+                                    _confirmPasswordVisible
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_rounded,
+                                    size: 20,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ] else if (_emailController.text
+                                .trim()
+                                .isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  key: const ValueKey(
+                                    'petugas_send_reset_password_btn',
+                                  ),
+                                  onPressed:
+                                      vm.isSaving ? null : _sendPasswordReset,
+                                  icon: const Icon(
+                                    Icons.mark_email_read_outlined,
+                                    size: 18,
+                                  ),
+                                  label: const Text(
+                                    'Kirim Tautan Reset Password ke Email',
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppColors.ink,
+                                    minimumSize: const Size(48, 48),
+                                  ),
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 14),
                             MasterInputField(
                               fieldKey: const ValueKey('petugas_pin_field'),

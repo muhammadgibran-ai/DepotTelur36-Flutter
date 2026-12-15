@@ -3,12 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:depot_telur_36/core/theme/app_theme.dart';
 import 'package:depot_telur_36/screens/auth/sign_in_screen.dart';
-import 'package:depot_telur_36/screens/auth/sign_up_screen.dart';
 import 'package:depot_telur_36/widgets/auth_interactive_widgets.dart';
 import 'package:depot_telur_36/widgets/brand_lockup.dart';
 
-/// Halaman `02 Welcome`: memperkenalkan identitas DepotTelur36 serta menyediakan
-/// aksi utama menuju `Sign In` dan `Sign Up`.
+/// Halaman `02 Welcome`: memperkenalkan identitas internal DepotTelur36 serta
+/// menyediakan akses masuk (`Sign In`) khusus akun terdaftar Owner.
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
@@ -63,12 +62,6 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   void _openSignIn() {
     Navigator.of(context).push(
       buildAuthRoute(const SignInScreen(), slideUp: true),
-    );
-  }
-
-  void _openSignUp() {
-    Navigator.of(context).push(
-      buildAuthRoute(const SignUpScreen(), slideUp: true),
     );
   }
 
@@ -132,7 +125,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
-                                  'Kelola penjualan kasir, stok telur & sembako, serta faktur supplier DepotTelur36 dalam satu aplikasi.',
+                                  'Sistem internal kasir, stok gudang, faktur supplier, dan audit operasional DepotTelur36. Akun petugas didaftarkan langsung oleh Owner.',
                                   style: AppTypography.body(
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w500,
@@ -141,26 +134,14 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                                   ),
                                 ),
                                 const SizedBox(height: 28),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TactilePillButton(
-                                        label: 'Sign In',
-                                        backgroundColor: AppColors.ink,
-                                        foregroundColor: AppColors.surface,
-                                        onPressed: _openSignIn,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: TactilePillButton(
-                                        label: 'Sign Up',
-                                        backgroundColor: AppColors.surface,
-                                        foregroundColor: AppColors.ink,
-                                        onPressed: _openSignUp,
-                                      ),
-                                    ),
-                                  ],
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: TactilePillButton(
+                                    label: 'Sign In',
+                                    backgroundColor: AppColors.ink,
+                                    foregroundColor: AppColors.surface,
+                                    onPressed: _openSignIn,
+                                  ),
                                 ),
                               ],
                             ),
